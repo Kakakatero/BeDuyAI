@@ -95,3 +95,21 @@ def test_policy_rejects_bad_limit():
     a = make_client("p2@test.com")
     bad = {"daily_limit_minutes": 5000, "blocked_domains": []}
     assert a.put("/policy", json=bad).status_code == 422
+
+def test_audit_requires_login():
+    assert client.get("/audit").status_code == 401
+
+
+def test_audit_records_actions():
+    a = make_client("au1@test.com")
+    a.put("/policy", json={"daily_limit_minutes": 60, "blocked_domains": []})
+    actions = [x["action"] for x in a.get("/audit").json()]
+    assert "login" in actions
+    assert "policy_updated" in actions
+
+
+def test_audit_only_own_entries():
+    a = make_client("au2@test.com")
+    b = make_client("au3@test.com")
+    a.post("/devices", json={"device_id": "d-au2"})
+    assert all(x["detail"] != "d-au2" for x in b.get("/audit").json())

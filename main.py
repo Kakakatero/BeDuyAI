@@ -77,6 +77,17 @@ with db() as conn:
         )
     """)
 
+with db() as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS audit_log (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT,
+            user_id INTEGER,
+            action TEXT,
+            detail TEXT
+        )
+    """)
+
 ### Store SQLite - End
 
 @app.get("/health")
@@ -136,6 +147,8 @@ def put_policy(p: PolicyIn, request: Request):
             "blocked_domains = excluded.blocked_domains",
             (user["id"], p.daily_limit_minutes, json.dumps(p.blocked_domains)),
         )
+        audit(conn, user["id"], "policy_updated",
+            f"limit={p.daily_limit_minutes}, blocked={len(p.blocked_domains)}")
         return load_policy(conn, user["id"])
 
 ### Viết hợp đồng (Literal: chỉ nhận giá trị gì)
@@ -227,6 +240,7 @@ def login(c: Credentials, response: Response):
             "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
             (token, row["id"], time.time() + 12 * 3600),
         )
+        audit(conn, row["id"], "login")
     response.set_cookie("session", token, httponly=True, samesite="lax", max_age=12 * 3600)
     return {"logged_in": True}
 
@@ -271,6 +285,25 @@ def add_device(d: DeviceIn, request: Request):
                 "INSERT INTO devices (device_id, owner_id) VALUES (?, ?)",
                 (d.device_id, user["id"]),
             )
+            audit(conn, user["id"], "device_added", d.device_id)
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="Thiết bị đã được đăng ký")
     return {"device_id": d.device_id}
+
+def audit(conn, user_id, action, detail=""):
+    conn.execute(
+        "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?, ?, ?, ?)",
+        (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), user_id, action, detail),
+    )
+
+
+@app.get("/audit")
+def list_audit(request: Request):
+    user = current_user(request)
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT ts, action, detail FROM audit_log "
+            "WHERE user_id = ? ORDER BY id DESC LIMIT 50",
+            (user["id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
