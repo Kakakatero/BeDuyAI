@@ -67,6 +67,16 @@ with db() as conn:
         )
     """)
 
+with db() as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS policies (
+            owner_id INTEGER PRIMARY KEY,
+            version INTEGER,
+            daily_limit_minutes INTEGER,
+            blocked_domains TEXT
+        )
+    """)
+
 ### Store SQLite - End
 
 @app.get("/health")
@@ -76,7 +86,7 @@ def health():
 ### Tạo máy chủ - End
 
 ### Gửi dữ liệu với POST
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 class Heartbeat(BaseModel):
     device_id: str
@@ -88,16 +98,45 @@ def heartbeat(hb: Heartbeat):
 
 ### Gửi dữ liệu với POST - End
 
-### Nháp policy
-@app.get("/policy")
-def policy():
+class PolicyIn(BaseModel):
+    daily_limit_minutes: int = Field(ge=0, le=1440)
+    blocked_domains: list[str]
+
+
+def load_policy(conn, owner_id):
+    row = conn.execute(
+        "SELECT * FROM policies WHERE owner_id = ?", (owner_id,)
+    ).fetchone()
+    if row is None:
+        return {"policy_version": 0, "daily_limit_minutes": 120, "blocked_domains": []}
     return {
-        "policy_version": 1,
-        "daily_limit_minutes": 90,
-        "blocked_domains": ["games.example.net"],
+        "policy_version": row["version"],
+        "daily_limit_minutes": row["daily_limit_minutes"],
+        "blocked_domains": json.loads(row["blocked_domains"]),
     }
 
-### Nháp policy - End
+
+@app.get("/policy")
+def get_policy(request: Request):
+    user = current_user(request)
+    with db() as conn:
+        return load_policy(conn, user["id"])
+
+
+@app.put("/policy")
+def put_policy(p: PolicyIn, request: Request):
+    user = current_user(request)
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO policies (owner_id, version, daily_limit_minutes, blocked_domains) "
+            "VALUES (?, 1, ?, ?) "
+            "ON CONFLICT(owner_id) DO UPDATE SET "
+            "version = version + 1, "
+            "daily_limit_minutes = excluded.daily_limit_minutes, "
+            "blocked_domains = excluded.blocked_domains",
+            (user["id"], p.daily_limit_minutes, json.dumps(p.blocked_domains)),
+        )
+        return load_policy(conn, user["id"])
 
 ### Viết hợp đồng (Literal: chỉ nhận giá trị gì)
 from typing import Literal

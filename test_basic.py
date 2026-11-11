@@ -78,3 +78,20 @@ def test_logout_invalidates_session_on_server():
     a.post("/logout")
     r = a.get("/me", cookies={"session": old_token})
     assert r.status_code == 401
+
+def test_policy_requires_login():
+    assert client.get("/policy").status_code == 401
+
+
+def test_policy_version_increases():
+    a = make_client("p1@test.com")
+    assert a.get("/policy").json()["policy_version"] == 0
+    body = {"daily_limit_minutes": 90, "blocked_domains": ["games.example.net"]}
+    assert a.put("/policy", json=body).json()["policy_version"] == 1
+    assert a.put("/policy", json=body).json()["policy_version"] == 2
+
+
+def test_policy_rejects_bad_limit():
+    a = make_client("p2@test.com")
+    bad = {"daily_limit_minutes": 5000, "blocked_domains": []}
+    assert a.put("/policy", json=bad).status_code == 422
