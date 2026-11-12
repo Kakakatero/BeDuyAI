@@ -4,11 +4,6 @@
 
 **Giúp cha mẹ cùng con đặt giờ dùng máy tính một cách minh bạch.**
 
-![Python](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
-![SQLite](https://img.shields.io/badge/SQLite-003B57?logo=sqlite&logoColor=white)
-![Tests](https://img.shields.io/badge/pytest-14%20passed-2e9d6a)
-
 </div>
 
 Đồ án môn Mạng máy tính của nhóm Trình, Duy, Trí.
