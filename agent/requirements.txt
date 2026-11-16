@@ -1,0 +1,12 @@
+# Windows Service + đọc phiên đăng nhập (win32serviceutil, win32ts)
+pywin32>=306
+# Liệt kê / đóng tiến trình (app_monitor.py)
+psutil>=5.9
+# Biểu tượng khay hệ thống (tray icon)
+pystray>=0.19
+# Pillow: vẽ hình biểu tượng cho pystray
+Pillow>=10.0
+# Cửa sổ popup hiển thị HTML + CSS thuần (dùng Edge WebView2 có sẵn trên Windows 10/11)
+pywebview>=5.0
+# Kết nối WebSocket tới server để nhận lệnh khẩn (websocket_client.py)
+websocket-client>=1.6

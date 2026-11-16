@@ -1,0 +1,148 @@
+"""Quota Manager - Đếm thời gian dùng máy của trẻ (không đi qua mạng).
+
+Liên quan OSI: file này KHÔNG gửi gói tin. Kết quả của nó (nhắc giờ, khóa máy)
+được agent_service.py ghi thành sự kiện rồi gửi lên server bằng HTTP (tầng 7).
+Lệnh khẩn của bố mẹ (khóa ngay, cộng giờ) tới qua WebSocket (websocket_client.py)
+rồi gọi lock_now() / add_time() ở đây.
+Giao thức: không có.
+
+Vì sao dùng time.monotonic() mà không dùng giờ hệ thống?
+  - Giờ hệ thống (đồng hồ góc màn hình) trẻ có thể chỉnh lùi/tiến.
+  - monotonic() giống đồng hồ bấm giờ: chỉ tăng, đổi giờ hệ thống không ảnh hưởng.
+  -> Dùng monotonic để ĐO KHOẢNG thời gian đã dùng.
+  -> Chỉ dùng giờ hệ thống để biết "hôm nay ngày nào, thứ mấy" (chọn hạn mức
+     ngày thường/cuối tuần và tra lịch).
+"""
+
+import threading
+import time
+from datetime import datetime
+
+WARN_AT = (600, 300, 60)  # nhắc khi còn 10 phút, 5 phút, 1 phút (đơn vị giây)
+GRACE_SEC = 60            # hết quota -> ân hạn 60 giây rồi mới khóa
+MAX_STEP = 5              # mỗi lần tick cộng tối đa 5 giây: máy ngủ/treo không bị tính oan
+SAVE_EVERY = 30           # lưu bộ đếm xuống SQLite mỗi 30 giây: mất điện chỉ mất tối đa 30 giây
+
+
+def in_schedule(policy, now):
+    """Lịch 7 x 48 ô: mỗi ngày 48 ô, mỗi ô 30 phút. '1' = được dùng, '0' = khóa.
+
+    policy["schedule"] = 7 chuỗi (Thứ 2 -> Chủ nhật), mỗi chuỗi dài 48 ký tự.
+    Không có lịch (None) = luôn được dùng.
+    """
+    schedule = policy.get("schedule")
+    if not schedule:
+        return True
+    return schedule[now.weekday()][now.hour * 2 + now.minute // 30] == "1"
+
+
+class QuotaManager:
+    def __init__(self, cache):
+        self.cache = cache
+        # Khôi phục bộ đếm đã lưu -> khởi động lại máy KHÔNG được thêm giờ
+        saved = cache.get("quota_counter", {})
+        self.day = saved.get("day")                # ngày đang đếm, vd "2026-11-12"
+        self.used = saved.get("used", 0.0)         # số giây đã dùng trong ngày
+        self.grace_used = saved.get("grace_used", 0.0)
+        self.warned = set(saved.get("warned", []))  # các mốc nhắc đã báo hôm nay
+        self.bonus = saved.get("bonus", 0)              # số giây bố mẹ cho thêm hôm nay (lệnh add_time)
+        self.parent_lock = saved.get("parent_lock", False)  # bố mẹ bấm "khóa ngay" (lệnh lock_now)
+        # tick() chạy ở luồng chính, lệnh khẩn tới từ luồng WebSocket -> khóa để không ghi đè nhau
+        self._lock = threading.Lock()
+        self.state, self.reason, self.limit = "ok", "", 0
+        self._last_mono = None
+        self._last_save = 0.0
+
+    def tick(self, policy, active=True, now=None, mono=None):
+        """Gọi mỗi giây. Trả về danh sách sự kiện mới dạng (type, subject, duration_sec).
+
+        active = trẻ đang thật sự dùng máy (không idle quá 5 phút).
+        now, mono: chỉ truyền vào khi viết test, bình thường để None.
+        """
+        with self._lock:
+            return self._tick(policy, active, now, mono)
+
+    def _tick(self, policy, active, now, mono):
+        now = now or datetime.now()
+        mono = time.monotonic() if mono is None else mono
+        # Thời gian thật đã trôi qua kể từ lần tick trước (không âm, không quá MAX_STEP)
+        step = 0.0 if self._last_mono is None else min(max(mono - self._last_mono, 0.0), MAX_STEP)
+        self._last_mono = mono
+
+        today = now.date().isoformat()
+        # Chỉ sang ngày mới khi ngày TIẾN lên. Lùi đồng hồ về hôm qua -> không reset -> không thêm giờ.
+        if self.day is None or today > self.day:
+            self.day, self.used, self.grace_used, self.warned = today, 0.0, 0.0, set()
+            self.bonus, self.parent_lock = 0, False  # giờ thêm và lệnh khóa của bố mẹ chỉ có hiệu lực trong ngày
+
+        quota = policy["quota_minutes"]
+        self.limit = (quota["weekend"] if now.weekday() >= 5 else quota["weekday"]) * 60 + self.bonus
+        old_state = self.state
+        events = []
+
+        if self.parent_lock:
+            # Bố mẹ khóa từ xa: khóa ngay, không đếm giờ, tới khi được cộng giờ hoặc sang ngày mới
+            self.state, self.reason = "locked", "parent"
+        elif not in_schedule(policy, now):
+            # Ngoài lịch: khóa ngay, không ân hạn, không đếm giờ
+            self.state, self.reason = "locked", "schedule"
+        else:
+            if active and self.used < self.limit:
+                self.used = min(self.used + step, self.limit)
+            remaining = self.limit - self.used  # có thể âm nếu phụ huynh vừa giảm hạn mức
+            if remaining > 0:
+                self.grace_used = 0.0
+                self.state = "warning" if remaining <= WARN_AT[0] else "ok"
+                self.reason = ""
+                # Phụ huynh cộng thêm giờ -> bỏ các mốc đã nhắc để lần sau nhắc lại
+                self.warned = {t for t in self.warned if remaining <= t}
+                crossed = [t for t in WARN_AT if remaining <= t and t not in self.warned]
+                if crossed:
+                    self.warned.update(crossed)
+                    events.append(("quota_warning", "quota", int(remaining)))
+            else:
+                # Hết giờ: ân hạn tính theo thời gian thật, kể cả khi trẻ không chạm máy
+                self.grace_used += step
+                self.reason = "quota"
+                self.state = "grace" if self.grace_used < GRACE_SEC else "locked"
+
+        if self.state == "locked" and old_state != "locked":
+            events.append(("locked", self.reason, int(self.used)))
+        if mono - self._last_save >= SAVE_EVERY:
+            self.save()
+            self._last_save = mono
+        return events
+
+    def save(self):
+        self.cache.set("quota_counter", {
+            "day": self.day,
+            "used": self.used,
+            "grace_used": self.grace_used,
+            "warned": sorted(self.warned),
+            "bonus": self.bonus,
+            "parent_lock": self.parent_lock,
+        })
+
+    # ---------- lệnh khẩn của bố mẹ ----------
+    def lock_now(self):
+        with self._lock:
+            self.parent_lock = True
+            self.save()  # lưu ngay: khởi động lại máy vẫn khóa
+
+    def add_time(self, seconds):
+        """Cộng thêm giờ cho hôm nay; đang bị bố mẹ khóa hoặc đang ân hạn thì mở lại."""
+        with self._lock:
+            self.bonus += seconds
+            self.parent_lock = False
+            self.grace_used = 0.0
+            self.save()
+
+    def status(self):
+        return {
+            "state": self.state,      # ok | warning | grace | locked
+            "reason": self.reason,    # "" | quota | schedule | parent
+            "limit_sec": self.limit,
+            "used_sec": int(self.used),
+            "remaining_sec": int(max(self.limit - self.used, 0)),
+            "grace_left_sec": int(max(GRACE_SEC - self.grace_used, 0)),
+        }
