@@ -1,0 +1,132 @@
+{
+  "T2-21_register_conflict_409": {
+    "status": 409,
+    "body": {
+      "detail": "Email đã tồn tại"
+    }
+  },
+  "T2-21_policy_error_422": {
+    "status": 422,
+    "body": {
+      "detail": [
+        {
+          "type": "less_than_equal",
+          "loc": [
+            "body",
+            "daily_limit_minutes"
+          ],
+          "msg": "Input should be less than or equal to 1440",
+          "input": 5000,
+          "ctx": {
+            "le": 1440
+          }
+        }
+      ]
+    }
+  },
+  "T2-21_T3-21_policy_saved": {
+    "policy_version": 1,
+    "daily_limit_minutes": 90,
+    "weekend_limit_minutes": 150,
+    "blocked_domains": [
+      "games.example.net"
+    ],
+    "schedule_days": 7
+  },
+  "T3-21_device_heartbeat": {
+    "before_heartbeat": [
+      {
+        "device_id": "may-cua-an",
+        "last_seen": null,
+        "online": false
+      }
+    ],
+    "after_heartbeat": [
+      {
+        "device_id": "may-cua-an",
+        "last_seen": 1794841404.667953,
+        "online": true
+      }
+    ]
+  },
+  "T2-22_T3-21_events_and_bonus": {
+    "used_minutes": 25,
+    "base_quota_minutes": 90,
+    "bonus_minutes": 15,
+    "effective_quota_minutes": 105,
+    "remaining_minutes": 80,
+    "events": [
+      {
+        "id": 4,
+        "event_hash": "465fd582355845710b023ff32b635cf0180c197976b8c32110e5605f910e5a13",
+        "ts": "2026-11-16T15:03:24Z",
+        "device_id": "may-cua-an",
+        "child_id": "an",
+        "type": "override_granted",
+        "subject": "+15m_by_parent",
+        "duration_sec": 900,
+        "policy_id": "1"
+      },
+      {
+        "id": 3,
+        "event_hash": "56770aa33a90a4f5258b419a38af72c905bc3aeb26ec51d7b5479322218b2432",
+        "ts": "2026-11-16T15:03:24Z",
+        "device_id": "may-cua-an",
+        "child_id": "an",
+        "type": "unlock_request",
+        "subject": "Xin them 15 phut ve tranh",
+        "duration_sec": 0,
+        "policy_id": "1"
+      },
+      {
+        "id": 2,
+        "event_hash": "0015c94fb361568b8ed941f9fd6dda27ba311174879161d0b9f87ea82975a04c",
+        "ts": "2026-11-16T15:03:24Z",
+        "device_id": "may-cua-an",
+        "child_id": "an",
+        "type": "blocked_domain",
+        "subject": "games.example.net",
+        "duration_sec": 0,
+        "policy_id": "1"
+      },
+      {
+        "id": 1,
+        "event_hash": "bdeeac09e395a031fa9e1394023e2fe402626292632be61e9611df01acaf2f59",
+        "ts": "2026-11-16T15:03:24Z",
+        "device_id": "may-cua-an",
+        "child_id": "an",
+        "type": "app_start",
+        "subject": "mspaint.exe",
+        "duration_sec": 1500,
+        "policy_id": "1"
+      }
+    ]
+  },
+  "T3-22_delete_and_audit": {
+    "delete_events_result": {
+      "deleted": 4
+    },
+    "audit_log": [
+      {
+        "ts": "2026-11-16T15:03:24Z",
+        "action": "events_deleted",
+        "detail": "deleted=4"
+      },
+      {
+        "ts": "2026-11-16T15:03:24Z",
+        "action": "device_added",
+        "detail": "may-cua-an"
+      },
+      {
+        "ts": "2026-11-16T15:03:24Z",
+        "action": "policy_updated",
+        "detail": "limit=90, weekend=150, blocked=1"
+      },
+      {
+        "ts": "2026-11-16T15:03:24Z",
+        "action": "login",
+        "detail": ""
+      }
+    ]
+  }
+}
