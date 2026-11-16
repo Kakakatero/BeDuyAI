@@ -1,7 +1,32 @@
 ### Tạo máy chủ
 from fastapi import FastAPI
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pathlib import Path
 
 app = FastAPI()
+
+### Giao diện Dashboard cha mẹ & góc của con (thư mục dist/)
+DIST_DIR = Path(__file__).parent / "dist"
+if (DIST_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=DIST_DIR / "assets"), name="assets")
+
+@app.get("/", include_in_schema=False)
+def dashboard():
+    return FileResponse(DIST_DIR / "index.html")
+
+@app.get("/styles.css", include_in_schema=False)
+def dashboard_css():
+    return FileResponse(DIST_DIR / "styles.css", media_type="text/css")
+
+@app.get("/data.js", include_in_schema=False)
+def dashboard_data_js():
+    return FileResponse(DIST_DIR / "data.js", media_type="application/javascript")
+
+@app.get("/app.js", include_in_schema=False)
+def dashboard_app_js():
+    return FileResponse(DIST_DIR / "app.js", media_type="application/javascript")
+### Giao diện Dashboard - End
 
 ### Store SQLite
 import sqlite3
@@ -63,9 +88,14 @@ with db() as conn:
     conn.execute("""
         CREATE TABLE IF NOT EXISTS devices (
             device_id TEXT PRIMARY KEY,
-            owner_id INTEGER
+            owner_id INTEGER,
+            last_seen REAL
         )
     """)
+    try:
+        conn.execute("ALTER TABLE devices ADD COLUMN last_seen REAL")
+    except sqlite3.OperationalError:
+        pass
 
 with db() as conn:
     conn.execute("""
@@ -73,9 +103,19 @@ with db() as conn:
             owner_id INTEGER PRIMARY KEY,
             version INTEGER,
             daily_limit_minutes INTEGER,
-            blocked_domains TEXT
+            blocked_domains TEXT,
+            weekend_limit_minutes INTEGER DEFAULT 120,
+            schedule_json TEXT
         )
     """)
+    for col_sql in [
+        "ALTER TABLE policies ADD COLUMN weekend_limit_minutes INTEGER DEFAULT 120",
+        "ALTER TABLE policies ADD COLUMN schedule_json TEXT",
+    ]:
+        try:
+            conn.execute(col_sql)
+        except sqlite3.OperationalError:
+            pass
 
 with db() as conn:
     conn.execute("""
@@ -105,6 +145,11 @@ class Heartbeat(BaseModel):
 
 @app.post("/heartbeat")
 def heartbeat(hb: Heartbeat):
+    with db() as conn:
+        conn.execute(
+            "UPDATE devices SET last_seen = ? WHERE device_id = ?",
+            (time.time(), hb.device_id),
+        )
     return {"received": True, "device_id": hb.device_id}
 
 ### Gửi dữ liệu với POST - End
@@ -112,6 +157,8 @@ def heartbeat(hb: Heartbeat):
 class PolicyIn(BaseModel):
     daily_limit_minutes: int = Field(ge=0, le=1440)
     blocked_domains: list[str]
+    weekend_limit_minutes: int | None = Field(default=None, ge=0, le=1440)
+    schedule: list[list[bool]] | None = None
 
 
 def load_policy(conn, owner_id):
@@ -119,11 +166,19 @@ def load_policy(conn, owner_id):
         "SELECT * FROM policies WHERE owner_id = ?", (owner_id,)
     ).fetchone()
     if row is None:
-        return {"policy_version": 0, "daily_limit_minutes": 120, "blocked_domains": []}
+        return {
+            "policy_version": 0,
+            "daily_limit_minutes": 120,
+            "weekend_limit_minutes": 120,
+            "blocked_domains": [],
+            "schedule": None,
+        }
     return {
         "policy_version": row["version"],
         "daily_limit_minutes": row["daily_limit_minutes"],
+        "weekend_limit_minutes": row["weekend_limit_minutes"] if row["weekend_limit_minutes"] is not None else 120,
         "blocked_domains": json.loads(row["blocked_domains"]),
+        "schedule": json.loads(row["schedule_json"]) if row["schedule_json"] else None,
     }
 
 
@@ -138,17 +193,23 @@ def get_policy(request: Request):
 def put_policy(p: PolicyIn, request: Request):
     user = current_user(request)
     with db() as conn:
+        current = load_policy(conn, user["id"])
+        weekend = p.weekend_limit_minutes if p.weekend_limit_minutes is not None else current["weekend_limit_minutes"]
+        sched = p.schedule if p.schedule is not None else current["schedule"]
+        sched_str = json.dumps(sched) if sched is not None else None
         conn.execute(
-            "INSERT INTO policies (owner_id, version, daily_limit_minutes, blocked_domains) "
-            "VALUES (?, 1, ?, ?) "
+            "INSERT INTO policies (owner_id, version, daily_limit_minutes, blocked_domains, weekend_limit_minutes, schedule_json) "
+            "VALUES (?, 1, ?, ?, ?, ?) "
             "ON CONFLICT(owner_id) DO UPDATE SET "
             "version = version + 1, "
             "daily_limit_minutes = excluded.daily_limit_minutes, "
-            "blocked_domains = excluded.blocked_domains",
-            (user["id"], p.daily_limit_minutes, json.dumps(p.blocked_domains)),
+            "blocked_domains = excluded.blocked_domains, "
+            "weekend_limit_minutes = excluded.weekend_limit_minutes, "
+            "schedule_json = excluded.schedule_json",
+            (user["id"], p.daily_limit_minutes, json.dumps(p.blocked_domains), weekend, sched_str),
         )
         audit(conn, user["id"], "policy_updated",
-            f"limit={p.daily_limit_minutes}, blocked={len(p.blocked_domains)}")
+            f"limit={p.daily_limit_minutes}, weekend={weekend}, blocked={len(p.blocked_domains)}")
         return load_policy(conn, user["id"])
 
 ### Viết hợp đồng (Literal: chỉ nhận giá trị gì)
@@ -289,6 +350,68 @@ def add_device(d: DeviceIn, request: Request):
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="Thiết bị đã được đăng ký")
     return {"device_id": d.device_id}
+
+@app.get("/devices")
+def list_devices(request: Request):
+    user = current_user(request)
+    now = time.time()
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT device_id, last_seen FROM devices WHERE owner_id = ? ORDER BY device_id",
+            (user["id"],),
+        ).fetchall()
+    return [
+        {
+            "device_id": r["device_id"],
+            "last_seen": r["last_seen"],
+            "online": bool(r["last_seen"] and (now - r["last_seen"] <= 90)),
+        }
+        for r in rows
+    ]
+
+@app.delete("/devices/{device_id}")
+def remove_device(device_id: str, request: Request):
+    user = current_user(request)
+    with db() as conn:
+        cur = conn.execute(
+            "DELETE FROM devices WHERE device_id = ? AND owner_id = ?",
+            (device_id, user["id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
+        conn.execute("DELETE FROM events WHERE device_id = ?", (device_id,))
+        audit(conn, user["id"], "device_removed", device_id)
+    return {"removed": device_id}
+
+@app.delete("/events")
+def clear_events(request: Request):
+    user = current_user(request)
+    with db() as conn:
+        cur = conn.execute(
+            "DELETE FROM events WHERE device_id IN "
+            "(SELECT device_id FROM devices WHERE owner_id = ?)",
+            (user["id"],),
+        )
+        audit(conn, user["id"], "events_deleted", f"deleted={cur.rowcount}")
+    return {"deleted": cur.rowcount}
+
+@app.delete("/me")
+def delete_account(request: Request, response: Response):
+    user = current_user(request)
+    uid = user["id"]
+    with db() as conn:
+        conn.execute(
+            "DELETE FROM events WHERE device_id IN "
+            "(SELECT device_id FROM devices WHERE owner_id = ?)",
+            (uid,),
+        )
+        conn.execute("DELETE FROM devices WHERE owner_id = ?", (uid,))
+        conn.execute("DELETE FROM policies WHERE owner_id = ?", (uid,))
+        conn.execute("DELETE FROM audit_log WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+    response.delete_cookie("session")
+    return {"account_deleted": True}
 
 def audit(conn, user_id, action, detail=""):
     conn.execute(
