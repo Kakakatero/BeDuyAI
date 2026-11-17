@@ -2,6 +2,7 @@ import os
 import tempfile
 
 os.environ["BEDUYAI_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["BEDUYAI_POLICY_KEY"] = "khoa-chi-dung-de-thu-nghiem"
 
 from fastapi.testclient import TestClient
 from main import app
@@ -113,3 +114,60 @@ def test_audit_only_own_entries():
     b = make_client("au3@test.com")
     a.post("/devices", json={"device_id": "d-au2"})
     assert all(x["detail"] != "d-au2" for x in b.get("/audit").json())
+
+# ---- Chính sách cho agent (chữ ký HMAC) ----
+import hashlib
+import hmac
+import json
+
+
+def agent_check_signature(body):
+    """Làm giống agent của Trí: tự tính lại chữ ký rồi so với chữ ký server gửi."""
+    raw = json.dumps(body["policy"], sort_keys=True, separators=(",", ":"),
+                     ensure_ascii=False).encode("utf-8")
+    key = os.environ["BEDUYAI_POLICY_KEY"].encode("utf-8")
+    return hmac.new(key, raw, hashlib.sha256).hexdigest() == body["signature"]
+
+
+def test_agent_policy_requires_login():
+    r = TestClient(app).get("/agent/policy", params={"device_id": "x"})
+    assert r.status_code == 401
+
+
+def test_agent_policy_signature_is_valid():
+    c = make_client("ap1@test.com")
+    c.post("/devices", json={"device_id": "ap-dev1"})
+    c.put("/policy", json={"daily_limit_minutes": 90, "blocked_domains": ["tiktok.com"]})
+    r = c.get("/agent/policy", params={"device_id": "ap-dev1"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["policy"]["quota_minutes"]["weekday"] == 90
+    assert "tiktok.com" in body["policy"]["extra_blocked_domains"]
+    assert agent_check_signature(body)
+
+
+def test_agent_policy_tampering_is_detected():
+    c = make_client("ap2@test.com")
+    c.post("/devices", json={"device_id": "ap-dev2"})
+    body = c.get("/agent/policy", params={"device_id": "ap-dev2"}).json()
+    body["policy"]["quota_minutes"]["weekday"] = 999  # kẻ xấu sửa giữa đường
+    assert not agent_check_signature(body)
+
+
+def test_agent_policy_other_parent_forbidden():
+    a = make_client("ap3a@test.com")
+    a.post("/devices", json={"device_id": "ap-dev3"})
+    b = make_client("ap3b@test.com")
+    r = b.get("/agent/policy", params={"device_id": "ap-dev3"})
+    assert r.status_code == 403
+
+
+def test_agent_policy_schedule_becomes_strings():
+    c = make_client("ap4@test.com")
+    c.post("/devices", json={"device_id": "ap-dev4"})
+    schedule = [[True] * 48 for _ in range(7)]
+    schedule[0][0] = False
+    c.put("/policy", json={"daily_limit_minutes": 60, "blocked_domains": [], "schedule": schedule})
+    s = c.get("/agent/policy", params={"device_id": "ap-dev4"}).json()["policy"]["schedule"]
+    assert len(s) == 7 and all(len(day) == 48 for day in s)
+    assert s[0][0] == "0" and s[0][1] == "1"

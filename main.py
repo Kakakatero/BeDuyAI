@@ -1,3 +1,20 @@
+### Đọc khóa bí mật từ file .env (không đưa lên Git)
+import os
+from pathlib import Path
+
+def load_env():
+    f = Path(__file__).parent / ".env"
+    if f.exists():
+        for line in f.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ.setdefault(k.strip(), v.strip())
+
+load_env()
+POLICY_KEY = os.environ.get("BEDUYAI_POLICY_KEY", "").encode("utf-8")
+### Đọc khóa - End
+
 ### Tạo máy chủ
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
@@ -430,3 +447,48 @@ def list_audit(request: Request):
             (user["id"],),
         ).fetchall()
     return [dict(r) for r in rows]
+
+### Chính sách gửi cho agent, có chữ ký HMAC
+import hmac
+
+def canonical_json(obj) -> bytes:
+    # Viết JSON theo luật cố định để hai bên ra cùng một chuỗi byte
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+def sign(obj) -> str:
+    if not POLICY_KEY:
+        raise HTTPException(status_code=500, detail="Máy chủ chưa có BEDUYAI_POLICY_KEY")
+    return hmac.new(POLICY_KEY, canonical_json(obj), hashlib.sha256).hexdigest()
+
+def to_agent_policy(p: dict) -> dict:
+    # Đổi từ dạng lưu trong máy chủ sang dạng agent của Trí cần
+    sched = p["schedule"]
+    return {
+        "policy_version": p["policy_version"],
+        "child_id": None,
+        "quota_minutes": {
+            "weekday": p["daily_limit_minutes"],
+            "weekend": p["weekend_limit_minutes"],
+        },
+        "schedule": ["".join("1" if slot else "0" for slot in day) for day in sched] if sched else None,
+        "blocked_categories": ["social", "game", "adult", "gambling", "shopping", "streaming"],
+        "extra_blocked_domains": p["blocked_domains"],
+        "allowed_domains": [],
+        "safesearch": True,
+        "blocked_apps": [],
+        "allowed_apps": [],
+    }
+
+@app.get("/agent/policy")
+def agent_policy(request: Request, device_id: str, applied_version: int = 0):
+    user = current_user(request)  # TẠM THỜI: sẽ đổi sang token thiết bị ở Bước 29
+    with db() as conn:
+        dev = conn.execute(
+            "SELECT owner_id FROM devices WHERE device_id = ?", (device_id,)
+        ).fetchone()
+        if dev is None or dev["owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Thiết bị không thuộc về bạn")
+        p = load_policy(conn, user["id"])
+    policy = to_agent_policy(p)
+    return {"policy": policy, "signature": sign(policy)}
+### Chính sách cho agent - End
