@@ -431,3 +431,43 @@ dialog::backdrop{background:#1b244770;backdrop-filter:blur(4px)}
   .sun-clock.mini{width:84px}.landing-hero h1{font-size:40px}}
 @media(prefers-reduced-motion:reduce){*,*:before,*:after{animation:none!important;transition:none!important;scroll-behavior:auto!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
 ::view-transition,::view-transition-group(*),::view-transition-image-pair(*),::view-transition-old(*),::view-transition-new(*){pointer-events:none}
+
+/* 2b. Trang bố mẹ: tông dịu, ít chói để dễ đọc lâu. Góc của con và trang giới thiệu giữ màu tươi. */
+:root{--blue-soft:#7c97f2;--peach-soft:#ffbd96;--sun-soft:#f4c65a}
+.sidebar{background:#f6f9ff;color:var(--ink)}
+.sidebar .logo,.sidebar .logo em{color:var(--ink)}
+.sidebar .logo em{color:var(--blue)}
+.nav-link{color:var(--ink-soft)}
+.nav-link:hover{background:var(--blue-light);color:var(--ink)}
+.nav-link.active{background:var(--blue-light);color:var(--blue-deep);border-color:var(--blue-deep);box-shadow:none}
+.nav-link .count{background:var(--peach);border-color:var(--ink)}
+.team-card{background:var(--sun-light);box-shadow:none}
+.account{color:var(--ink);border-top:2px dashed var(--line)}
+.account .muted{color:var(--muted)}
+.app-body .topbar .btn.yellow{background:var(--sun-light)}
+.app-body .tag{background:var(--sun-light);box-shadow:none;transform:none}
+.app-body .stat{border-width:2px;box-shadow:0 3px 0 var(--sky-deep)}
+.app-body .stat.blue{background:var(--blue-light);color:var(--ink)}
+.app-body .stat.sun,.app-body .stat.yellow{background:var(--sun-light)}
+.app-body .stat.coral,.app-body .stat.peach{background:var(--peach-light)}
+.app-body .progress{border-width:2px;height:14px}
+.app-body .progress>span,.app-body .stat.blue .progress>span{background:var(--blue-soft);border-right-width:2px}
+.app-body .stat.sun .progress>span,.app-body .stat.yellow .progress>span{background:var(--sun-soft)}
+.app-body .stat.coral .progress>span,.app-body .stat.peach .progress>span{background:var(--peach-soft)}
+.app-body .bar-stack{border-width:2px}
+.app-body .bar-stack .study{background:var(--blue-soft)}
+.app-body .bar-stack .play{background:var(--peach-soft);border-bottom-width:2px}
+.app-body .bar-col.today .study{background:var(--blue)}
+.app-body .schedule-grid .slot.on{background:var(--blue-soft)}
+.app-body .request-card{box-shadow:0 3px 0 var(--ink);transform:rotate(.6deg)}
+.app-body .request-card .tape{background:#ffbd9666;border-color:#ffbd96aa}
+.app-body .btn{box-shadow:0 3px 0 var(--ink)}
+.app-body .btn:hover{box-shadow:0 5px 0 var(--ink)}
+.app-body .btn:active{box-shadow:0 0 0 var(--ink)}
+.app-body .btn.small{box-shadow:0 2px 0 var(--ink)}
+.app-body .btn.small:hover{box-shadow:0 4px 0 var(--ink)}
+.app-body .btn.text,.app-body .btn.text:hover{box-shadow:none}
+
+/* Đường kẻ chia sidebar và thanh trên: mảnh, nhạt */
+.sidebar{border-right:1px solid #d9e2f5}
+.app-body .topbar{border-bottom:1px solid #d9e2f5}
