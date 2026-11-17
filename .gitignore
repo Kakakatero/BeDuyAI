@@ -3,3 +3,7 @@ __pycache__/
 .pytest_cache/
 *.db
 cookies*.txt
+beduyai-agent/
+beduyai-duy/
+.DS_Store
+lich-su-commit.txt
