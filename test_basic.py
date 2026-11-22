@@ -225,3 +225,39 @@ def test_enroll_expired_code():
                      (main.hash_code(code),))
     r = TestClient(app).post("/enroll", json={"code": code, "device_id": "en-dev5"})
     assert r.status_code == 400
+
+# ---- Token thiết bị ----
+def enroll_new_device(email, device_id):
+    parent = make_client(email)
+    code = parent.post("/pairing-codes").json()["code"]
+    r = TestClient(app).post("/enroll", json={"code": code, "device_id": device_id})
+    assert r.status_code == 200
+    return r.json()
+
+
+def test_enroll_returns_tokens():
+    body = enroll_new_device("tk1@test.com", "tk-dev1")
+    assert body["access_token"] and body["refresh_token"]
+    assert body["access_token"] != body["refresh_token"]
+    assert body["access_expires_in_sec"] == 900
+
+
+def test_refresh_gives_new_tokens():
+    old = enroll_new_device("tk2@test.com", "tk-dev2")
+    r = TestClient(app).post("/token/refresh", json={"refresh_token": old["refresh_token"]})
+    assert r.status_code == 200
+    new = r.json()
+    assert new["access_token"] != old["access_token"]
+    assert new["refresh_token"] != old["refresh_token"]
+
+
+def test_refresh_token_is_single_use():
+    old = enroll_new_device("tk3@test.com", "tk-dev3")
+    agent = TestClient(app)
+    assert agent.post("/token/refresh", json={"refresh_token": old["refresh_token"]}).status_code == 200
+    assert agent.post("/token/refresh", json={"refresh_token": old["refresh_token"]}).status_code == 401
+
+
+def test_refresh_with_garbage_rejected():
+    r = TestClient(app).post("/token/refresh", json={"refresh_token": "khong-phai-token-that"})
+    assert r.status_code == 401

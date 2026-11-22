@@ -552,5 +552,63 @@ def enroll(e: EnrollIn):
         except sqlite3.IntegrityError:
             raise HTTPException(status_code=409, detail="Thiết bị đã được đăng ký")
         audit(conn, owner_id, "device_paired", e.device_id)
-    return {"paired": True, "device_id": e.device_id}
+        tokens = issue_tokens(conn, e.device_id)
+    return {"paired": True, "device_id": e.device_id, **tokens}
 ### Ghép đôi - End
+
+### Token thiết bị: access 15 phút, refresh 30 ngày
+ACCESS_TTL = 15 * 60
+REFRESH_TTL = 30 * 24 * 3600
+
+with db() as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS device_tokens (
+            token_hash TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            revoked INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+
+def issue_tokens(conn, device_id):
+    now = time.time()
+    access = secrets.token_urlsafe(32)
+    refresh = secrets.token_urlsafe(32)
+    conn.execute(
+        "INSERT INTO device_tokens (token_hash, device_id, kind, expires_at) VALUES (?, ?, 'access', ?)",
+        (hash_code(access), device_id, now + ACCESS_TTL),
+    )
+    conn.execute(
+        "INSERT INTO device_tokens (token_hash, device_id, kind, expires_at) VALUES (?, ?, 'refresh', ?)",
+        (hash_code(refresh), device_id, now + REFRESH_TTL),
+    )
+    return {
+        "access_token": access,
+        "refresh_token": refresh,
+        "token_type": "Bearer",
+        "access_expires_in_sec": ACCESS_TTL,
+    }
+
+class RefreshIn(BaseModel):
+    refresh_token: str = Field(min_length=10, max_length=200)
+
+@app.post("/token/refresh")
+def refresh_token(r: RefreshIn):
+    h = hash_code(r.refresh_token)
+    with db() as conn:
+        # Vừa kiểm tra vừa hủy thẻ cũ trong một câu lệnh: mỗi refresh token chỉ dùng được một lần
+        used = conn.execute(
+            "UPDATE device_tokens SET revoked = 1 "
+            "WHERE token_hash = ? AND kind = 'refresh' AND revoked = 0 AND expires_at > ?",
+            (h, time.time()),
+        )
+        if used.rowcount == 0:
+            raise HTTPException(status_code=401, detail="Refresh token không hợp lệ hoặc đã hết hạn")
+        device_id = conn.execute(
+            "SELECT device_id FROM device_tokens WHERE token_hash = ?", (h,)
+        ).fetchone()["device_id"]
+        if conn.execute("SELECT 1 FROM devices WHERE device_id = ?", (device_id,)).fetchone() is None:
+            raise HTTPException(status_code=401, detail="Thiết bị đã bị gỡ")
+        return issue_tokens(conn, device_id)
+### Token thiết bị - End
