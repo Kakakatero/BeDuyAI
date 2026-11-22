@@ -479,16 +479,47 @@ def to_agent_policy(p: dict) -> dict:
         "allowed_apps": [],
     }
 
+# @app.get("/agent/policy")
+# def agent_policy(request: Request, device_id: str, applied_version: int = 0):
+#     user = current_user(request)  # TẠM THỜI: sẽ đổi sang token thiết bị ở Bước 29
+#     with db() as conn:
+#         dev = conn.execute(
+#             "SELECT owner_id FROM devices WHERE device_id = ?", (device_id,)
+#         ).fetchone()
+#         if dev is None or dev["owner_id"] != user["id"]:
+#             raise HTTPException(status_code=403, detail="Thiết bị không thuộc về bạn")
+#         p = load_policy(conn, user["id"])
+#     policy = to_agent_policy(p)
+#     return {"policy": policy, "signature": sign(policy)}
+
+### Bản chính thức (thay cho TẠM THỜI ở trên)
+def device_auth(request: Request):
+    """Đọc 'Authorization: Bearer <access token>', trả về (device_id, owner_id)."""
+    scheme, _, token = request.headers.get("authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(status_code=401, detail="Thiếu access token")
+    with db() as conn:
+        row = conn.execute(
+            "SELECT device_id FROM device_tokens "
+            "WHERE token_hash = ? AND kind = 'access' AND revoked = 0 AND expires_at > ?",
+            (hash_code(token.strip()), time.time()),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=401, detail="Access token không hợp lệ hoặc đã hết hạn")
+        dev = conn.execute(
+            "SELECT owner_id FROM devices WHERE device_id = ?", (row["device_id"],)
+        ).fetchone()
+        if dev is None:
+            raise HTTPException(status_code=401, detail="Thiết bị đã bị gỡ")
+    return row["device_id"], dev["owner_id"]
+
 @app.get("/agent/policy")
 def agent_policy(request: Request, device_id: str, applied_version: int = 0):
-    user = current_user(request)  # TẠM THỜI: sẽ đổi sang token thiết bị ở Bước 29
+    token_device, owner_id = device_auth(request)
+    if device_id != token_device:
+        raise HTTPException(status_code=403, detail="Token không thuộc thiết bị này")
     with db() as conn:
-        dev = conn.execute(
-            "SELECT owner_id FROM devices WHERE device_id = ?", (device_id,)
-        ).fetchone()
-        if dev is None or dev["owner_id"] != user["id"]:
-            raise HTTPException(status_code=403, detail="Thiết bị không thuộc về bạn")
-        p = load_policy(conn, user["id"])
+        p = load_policy(conn, owner_id)
     policy = to_agent_policy(p)
     return {"policy": policy, "signature": sign(policy)}
 ### Chính sách cho agent - End

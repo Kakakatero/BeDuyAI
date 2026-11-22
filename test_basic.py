@@ -128,50 +128,6 @@ def agent_check_signature(body):
     key = os.environ["BEDUYAI_POLICY_KEY"].encode("utf-8")
     return hmac.new(key, raw, hashlib.sha256).hexdigest() == body["signature"]
 
-
-def test_agent_policy_requires_login():
-    r = TestClient(app).get("/agent/policy", params={"device_id": "x"})
-    assert r.status_code == 401
-
-
-def test_agent_policy_signature_is_valid():
-    c = make_client("ap1@test.com")
-    c.post("/devices", json={"device_id": "ap-dev1"})
-    c.put("/policy", json={"daily_limit_minutes": 90, "blocked_domains": ["tiktok.com"]})
-    r = c.get("/agent/policy", params={"device_id": "ap-dev1"})
-    assert r.status_code == 200
-    body = r.json()
-    assert body["policy"]["quota_minutes"]["weekday"] == 90
-    assert "tiktok.com" in body["policy"]["extra_blocked_domains"]
-    assert agent_check_signature(body)
-
-
-def test_agent_policy_tampering_is_detected():
-    c = make_client("ap2@test.com")
-    c.post("/devices", json={"device_id": "ap-dev2"})
-    body = c.get("/agent/policy", params={"device_id": "ap-dev2"}).json()
-    body["policy"]["quota_minutes"]["weekday"] = 999  # kẻ xấu sửa giữa đường
-    assert not agent_check_signature(body)
-
-
-def test_agent_policy_other_parent_forbidden():
-    a = make_client("ap3a@test.com")
-    a.post("/devices", json={"device_id": "ap-dev3"})
-    b = make_client("ap3b@test.com")
-    r = b.get("/agent/policy", params={"device_id": "ap-dev3"})
-    assert r.status_code == 403
-
-
-def test_agent_policy_schedule_becomes_strings():
-    c = make_client("ap4@test.com")
-    c.post("/devices", json={"device_id": "ap-dev4"})
-    schedule = [[True] * 48 for _ in range(7)]
-    schedule[0][0] = False
-    c.put("/policy", json={"daily_limit_minutes": 60, "blocked_domains": [], "schedule": schedule})
-    s = c.get("/agent/policy", params={"device_id": "ap-dev4"}).json()["policy"]["schedule"]
-    assert len(s) == 7 and all(len(day) == 48 for day in s)
-    assert s[0][0] == "0" and s[0][1] == "1"
-
 # ---- Mã ghép đôi ----
 def test_pairing_code_requires_login():
     assert TestClient(app).post("/pairing-codes").status_code == 401
@@ -194,15 +150,6 @@ def test_pairing_codes_are_different():
     assert a != b
 
 # ---- Ghép đôi bằng mã ----
-def test_enroll_pairs_device_to_parent():
-    parent = make_client("en1@test.com")
-    code = parent.post("/pairing-codes").json()["code"]
-    r = TestClient(app).post("/enroll", json={"code": code, "device_id": "en-dev1"})
-    assert r.status_code == 200
-    # Từ giờ thiết bị thuộc về phụ huynh đó
-    assert parent.get("/agent/policy", params={"device_id": "en-dev1"}).status_code == 200
-
-
 def test_enroll_code_is_single_use():
     parent = make_client("en2@test.com")
     code = parent.post("/pairing-codes").json()["code"]
@@ -261,3 +208,85 @@ def test_refresh_token_is_single_use():
 def test_refresh_with_garbage_rejected():
     r = TestClient(app).post("/token/refresh", json={"refresh_token": "khong-phai-token-that"})
     assert r.status_code == 401
+
+# ---- /agent/policy dùng token thiết bị ----
+def enroll_with_parent(email, device_id):
+    parent = make_client(email)
+    code = parent.post("/pairing-codes").json()["code"]
+    r = TestClient(app).post("/enroll", json={"code": code, "device_id": device_id})
+    assert r.status_code == 200
+    return parent, r.json()
+
+
+def bearer(body):
+    return {"Authorization": "Bearer " + body["access_token"]}
+
+
+def get_policy(device_id, headers=None):
+    return TestClient(app).get("/agent/policy", params={"device_id": device_id}, headers=headers or {})
+
+
+def test_enroll_pairs_device_to_parent():
+    parent, tok = enroll_with_parent("en1@test.com", "en-dev1")
+    assert get_policy("en-dev1", bearer(tok)).status_code == 200
+
+
+def test_agent_policy_requires_token():
+    assert get_policy("x").status_code == 401
+
+
+def test_agent_policy_rejects_garbage_token():
+    r = get_policy("x", {"Authorization": "Bearer khong-phai-token"})
+    assert r.status_code == 401
+
+
+def test_agent_policy_rejects_expired_access_token():
+    import main
+    parent, tok = enroll_with_parent("ap0@test.com", "ap-dev0")
+    with main.db() as conn:
+        conn.execute("UPDATE device_tokens SET expires_at = 0 WHERE token_hash = ?",
+                     (main.hash_code(tok["access_token"]),))
+    assert get_policy("ap-dev0", bearer(tok)).status_code == 401
+
+
+def test_agent_policy_signature_is_valid():
+    parent, tok = enroll_with_parent("ap1@test.com", "ap-dev1")
+    parent.put("/policy", json={"daily_limit_minutes": 90, "blocked_domains": ["tiktok.com"]})
+    r = get_policy("ap-dev1", bearer(tok))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["policy"]["quota_minutes"]["weekday"] == 90
+    assert "tiktok.com" in body["policy"]["extra_blocked_domains"]
+    assert agent_check_signature(body)
+
+
+def test_agent_policy_tampering_is_detected():
+    parent, tok = enroll_with_parent("ap2@test.com", "ap-dev2")
+    body = get_policy("ap-dev2", bearer(tok)).json()
+    body["policy"]["quota_minutes"]["weekday"] = 999  # kẻ xấu sửa giữa đường
+    assert not agent_check_signature(body)
+
+
+def test_agent_policy_token_cannot_read_other_device():
+    a_parent, tok_a = enroll_with_parent("ap3a@test.com", "ap-dev3a")
+    b_parent, tok_b = enroll_with_parent("ap3b@test.com", "ap-dev3b")
+    assert get_policy("ap-dev3b", bearer(tok_a)).status_code == 403
+
+
+def test_agent_policy_each_parent_gets_own_policy():
+    a_parent, tok_a = enroll_with_parent("ap4a@test.com", "ap-dev4a")
+    b_parent, tok_b = enroll_with_parent("ap4b@test.com", "ap-dev4b")
+    a_parent.put("/policy", json={"daily_limit_minutes": 30, "blocked_domains": []})
+    b_parent.put("/policy", json={"daily_limit_minutes": 200, "blocked_domains": []})
+    assert get_policy("ap-dev4a", bearer(tok_a)).json()["policy"]["quota_minutes"]["weekday"] == 30
+    assert get_policy("ap-dev4b", bearer(tok_b)).json()["policy"]["quota_minutes"]["weekday"] == 200
+
+
+def test_agent_policy_schedule_becomes_strings():
+    parent, tok = enroll_with_parent("ap5@test.com", "ap-dev5")
+    schedule = [[True] * 48 for _ in range(7)]
+    schedule[0][0] = False
+    parent.put("/policy", json={"daily_limit_minutes": 60, "blocked_domains": [], "schedule": schedule})
+    s = get_policy("ap-dev5", bearer(tok)).json()["policy"]["schedule"]
+    assert len(s) == 7 and all(len(day) == 48 for day in s)
+    assert s[0][0] == "0" and s[0][1] == "1"
