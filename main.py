@@ -492,3 +492,33 @@ def agent_policy(request: Request, device_id: str, applied_version: int = 0):
     policy = to_agent_policy(p)
     return {"policy": policy, "signature": sign(policy)}
 ### Chính sách cho agent - End
+
+### Mã ghép đôi thiết bị
+PAIRING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # bỏ O, 0, I, 1 cho khỏi nhầm
+PAIRING_TTL = 10 * 60  # 10 phút
+
+with db() as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS pairing_codes (
+            code_hash TEXT PRIMARY KEY,
+            owner_id INTEGER NOT NULL,
+            expires_at REAL NOT NULL,
+            used INTEGER NOT NULL DEFAULT 0
+        )
+    """)
+
+def hash_code(code: str) -> str:
+    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+
+@app.post("/pairing-codes")
+def create_pairing_code(request: Request):
+    user = current_user(request)
+    code = "".join(secrets.choice(PAIRING_ALPHABET) for _ in range(8))
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO pairing_codes (code_hash, owner_id, expires_at) VALUES (?, ?, ?)",
+            (hash_code(code), user["id"], time.time() + PAIRING_TTL),
+        )
+        audit(conn, user["id"], "pairing_code_created")
+    return {"code": code, "expires_in_sec": PAIRING_TTL}
+### Mã ghép đôi - End

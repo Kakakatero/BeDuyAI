@@ -171,3 +171,24 @@ def test_agent_policy_schedule_becomes_strings():
     s = c.get("/agent/policy", params={"device_id": "ap-dev4"}).json()["policy"]["schedule"]
     assert len(s) == 7 and all(len(day) == 48 for day in s)
     assert s[0][0] == "0" and s[0][1] == "1"
+
+# ---- Mã ghép đôi ----
+def test_pairing_code_requires_login():
+    assert TestClient(app).post("/pairing-codes").status_code == 401
+
+
+def test_pairing_code_format():
+    c = make_client("pc1@test.com")
+    r = c.post("/pairing-codes")
+    assert r.status_code == 200
+    code = r.json()["code"]
+    assert len(code) == 8
+    assert set(code) <= set("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+    assert r.json()["expires_in_sec"] == 600
+
+
+def test_pairing_codes_are_different():
+    c = make_client("pc2@test.com")
+    a = c.post("/pairing-codes").json()["code"]
+    b = c.post("/pairing-codes").json()["code"]
+    assert a != b
