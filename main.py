@@ -643,3 +643,35 @@ def refresh_token(r: RefreshIn):
             raise HTTPException(status_code=401, detail="Thiết bị đã bị gỡ")
         return issue_tokens(conn, device_id)
 ### Token thiết bị - End
+
+### Server nhận sự kiện theo lô từ agent (POST /agent/events)
+class AgentEvent(Event):
+    event_id: str = Field(min_length=1, max_length=64)  # chỉ để chống trùng, không lưu như trường của sự kiện
+    child_id: str | None = None
+    duration_sec: int = Field(ge=0)
+
+class EventBatch(BaseModel):
+    device_id: str
+    events: list[AgentEvent] = Field(max_length=100)
+
+@app.post("/agent/events")
+def agent_events(batch: EventBatch, request: Request):
+    token_device, owner_id = device_auth(request)
+    # Máy chỉ được ghi sự kiện của chính nó
+    if batch.device_id != token_device or any(e.device_id != token_device for e in batch.events):
+        raise HTTPException(status_code=403, detail="Sự kiện không thuộc thiết bị của token này")
+    stored = 0
+    with db() as conn:  # cả lô là một giao dịch: lưu hết hoặc không lưu gì
+        for e in batch.events:
+            key = hashlib.sha256(f"{token_device}:{e.event_id}".encode()).hexdigest()
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO events "
+                "(event_hash, ts, device_id, child_id, type, subject, duration_sec, policy_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (key, e.ts, e.device_id, e.child_id, e.type,
+                 e.subject, e.duration_sec, e.policy_id),
+            )
+            stored += cur.rowcount
+    return {"received": len(batch.events), "stored": stored,
+            "duplicate": len(batch.events) - stored}
+### Nhận sự kiện theo lô - End

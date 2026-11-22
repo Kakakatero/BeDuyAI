@@ -290,3 +290,72 @@ def test_agent_policy_schedule_becomes_strings():
     s = get_policy("ap-dev5", bearer(tok)).json()["policy"]["schedule"]
     assert len(s) == 7 and all(len(day) == 48 for day in s)
     assert s[0][0] == "0" and s[0][1] == "1"
+
+# ---- Sự kiện theo lô từ agent ----
+def make_events(device_id, n, prefix="e"):
+    return [{
+        "event_id": f"{prefix}-{i}", "ts": "2026-11-22T07:00:00+00:00",
+        "device_id": device_id, "child_id": None, "type": "app_start",
+        "subject": f"app{i}.exe", "duration_sec": 0, "policy_id": "1",
+    } for i in range(n)]
+
+
+def post_batch(tok, device_id, events, headers=True):
+    return TestClient(app).post(
+        "/agent/events", json={"device_id": device_id, "events": events},
+        headers=bearer(tok) if headers else {},
+    )
+
+
+def stored_for(parent, device_id):
+    return [e for e in parent.get("/events").json() if e["device_id"] == device_id]
+
+
+def test_agent_events_requires_token():
+    parent, tok = enroll_with_parent("ev0@test.com", "ev-dev0")
+    assert post_batch(tok, "ev-dev0", make_events("ev-dev0", 1), headers=False).status_code == 401
+
+
+def test_agent_events_batch_is_stored():
+    parent, tok = enroll_with_parent("ev1@test.com", "ev-dev1")
+    r = post_batch(tok, "ev-dev1", make_events("ev-dev1", 3))
+    assert r.status_code == 200
+    assert r.json() == {"received": 3, "stored": 3, "duplicate": 0}
+    assert len(stored_for(parent, "ev-dev1")) == 3
+
+
+def test_agent_events_resend_is_not_counted_twice():
+    parent, tok = enroll_with_parent("ev2@test.com", "ev-dev2")
+    batch = make_events("ev-dev2", 3)
+    post_batch(tok, "ev-dev2", batch)
+    r = post_batch(tok, "ev-dev2", batch)  # mất mạng nên gửi lại cả lô
+    assert r.json() == {"received": 3, "stored": 0, "duplicate": 3}
+    assert len(stored_for(parent, "ev-dev2")) == 3
+
+
+def test_agent_events_identical_content_different_id_both_stored():
+    parent, tok = enroll_with_parent("ev3@test.com", "ev-dev3")
+    a, b = make_events("ev-dev3", 1, "x"), make_events("ev-dev3", 1, "y")  # cùng nội dung, khác event_id
+    r = post_batch(tok, "ev-dev3", a + b)
+    assert r.json()["stored"] == 2
+
+
+def test_agent_events_cannot_write_for_other_device():
+    parent, tok = enroll_with_parent("ev4@test.com", "ev-dev4")
+    bad = make_events("ev-dev4", 1) + make_events("may-nguoi-khac", 1, "z")
+    assert post_batch(tok, "ev-dev4", bad).status_code == 403
+    assert len(stored_for(parent, "ev-dev4")) == 0  # không lưu gì cả
+
+
+def test_agent_events_invalid_type_rejected():
+    parent, tok = enroll_with_parent("ev5@test.com", "ev-dev5")
+    bad = make_events("ev-dev5", 1)
+    bad[0]["type"] = "khong_co_trong_de"
+    assert post_batch(tok, "ev-dev5", bad).status_code == 422
+
+
+def test_agent_events_accepts_null_child_id():
+    parent, tok = enroll_with_parent("ev6@test.com", "ev-dev6")
+    events = make_events("ev-dev6", 1)
+    assert events[0]["child_id"] is None
+    assert post_batch(tok, "ev-dev6", events).status_code == 200
