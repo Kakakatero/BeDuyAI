@@ -522,3 +522,35 @@ def create_pairing_code(request: Request):
         audit(conn, user["id"], "pairing_code_created")
     return {"code": code, "expires_in_sec": PAIRING_TTL}
 ### Mã ghép đôi - End
+
+### Server nhận mã ghép đôi và gắn thiết bị vào tài khoản
+class EnrollIn(BaseModel):
+    code: str = Field(min_length=8, max_length=8)
+    device_id: str = Field(min_length=1, max_length=64)
+
+@app.post("/enroll")
+def enroll(e: EnrollIn):
+    code_hash = hash_code(e.code.strip().upper())
+    with db() as conn:
+        # Một câu lệnh duy nhất vừa kiểm tra vừa đánh dấu "đã dùng",
+        # nên hai máy gửi cùng mã cùng lúc thì chỉ một máy thắng.
+        result = conn.execute(
+            "UPDATE pairing_codes SET used = 1 "
+            "WHERE code_hash = ? AND used = 0 AND expires_at > ?",
+            (code_hash, time.time()),
+        )
+        if result.rowcount == 0:
+            raise HTTPException(status_code=400, detail="Mã ghép đôi không đúng hoặc đã hết hạn")
+        owner_id = conn.execute(
+            "SELECT owner_id FROM pairing_codes WHERE code_hash = ?", (code_hash,)
+        ).fetchone()["owner_id"]
+        try:
+            conn.execute(
+                "INSERT INTO devices (device_id, owner_id) VALUES (?, ?)",
+                (e.device_id, owner_id),
+            )
+        except sqlite3.IntegrityError:
+            raise HTTPException(status_code=409, detail="Thiết bị đã được đăng ký")
+        audit(conn, owner_id, "device_paired", e.device_id)
+    return {"paired": True, "device_id": e.device_id}
+### Ghép đôi - End

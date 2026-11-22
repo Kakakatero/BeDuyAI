@@ -192,3 +192,36 @@ def test_pairing_codes_are_different():
     a = c.post("/pairing-codes").json()["code"]
     b = c.post("/pairing-codes").json()["code"]
     assert a != b
+
+# ---- Ghép đôi bằng mã ----
+def test_enroll_pairs_device_to_parent():
+    parent = make_client("en1@test.com")
+    code = parent.post("/pairing-codes").json()["code"]
+    r = TestClient(app).post("/enroll", json={"code": code, "device_id": "en-dev1"})
+    assert r.status_code == 200
+    # Từ giờ thiết bị thuộc về phụ huynh đó
+    assert parent.get("/agent/policy", params={"device_id": "en-dev1"}).status_code == 200
+
+
+def test_enroll_code_is_single_use():
+    parent = make_client("en2@test.com")
+    code = parent.post("/pairing-codes").json()["code"]
+    agent = TestClient(app)
+    assert agent.post("/enroll", json={"code": code, "device_id": "en-dev2"}).status_code == 200
+    assert agent.post("/enroll", json={"code": code, "device_id": "en-dev3"}).status_code == 400
+
+
+def test_enroll_wrong_code():
+    r = TestClient(app).post("/enroll", json={"code": "AAAAAAAA", "device_id": "en-dev4"})
+    assert r.status_code == 400
+
+
+def test_enroll_expired_code():
+    import main
+    parent = make_client("en3@test.com")
+    code = parent.post("/pairing-codes").json()["code"]
+    with main.db() as conn:
+        conn.execute("UPDATE pairing_codes SET expires_at = 0 WHERE code_hash = ?",
+                     (main.hash_code(code),))
+    r = TestClient(app).post("/enroll", json={"code": code, "device_id": "en-dev5"})
+    assert r.status_code == 400
