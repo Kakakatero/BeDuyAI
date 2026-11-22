@@ -55,6 +55,14 @@ class NotPairedError(Exception):
 SERVER_ERRORS = (OSError, http.client.HTTPException, ValueError, NotPairedError)
 
 
+def _error_body(error, limit=500):
+    """Nội dung server trả kèm lỗi HTTP (vd chi tiết 422 của FastAPI), cắt ngắn để ghi log."""
+    try:
+        return error.read(limit).decode("utf-8", "replace")
+    except Exception:
+        return ""
+
+
 class OfflineHandler:
     def __init__(self, cache, server_url, device_id, ssl_context):
         self.cache = cache
@@ -155,19 +163,43 @@ class OfflineHandler:
         (đã có thêm sự kiện mới), server phải nhận ra từng sự kiện đã lưu.
         Chỉ đánh dấu "đã gửi" SAU KHI server trả 200. Lỗi giữa chừng thì lô đó vẫn nằm
         trong hàng đợi, lần sau gửi lại (server bỏ bản trùng nhờ event_id).
-        Trả về số sự kiện đã gửi.
+        Riêng 422 (có sự kiện sai dạng): xem _send_batch, sự kiện sai bị loại, phần còn lại vẫn gửi.
+        Trả về số sự kiện server đã nhận.
         """
         sent = 0
         for _ in range(MAX_BATCHES):
             events = self.cache.pending_events(BATCH_SIZE)
             if not events:
                 break
-            self.call("POST", "/agent/events", {"device_id": self.device_id, "events": events})
-            self.cache.mark_sent([e["event_id"] for e in events])
-            sent += len(events)
+            sent += self._send_batch(events)
         if sent:
             log.info("Đã gửi %d sự kiện lên server", sent)
         return sent
+
+    def _send_batch(self, events):
+        """Gửi 1 lô, trả về số sự kiện server đã nhận.
+
+        Server lưu cả lô hoặc không lưu gì. Chỉ 1 sự kiện sai dạng là cả lô bị 422, và gửi lại
+        y nguyên thì lần nào cũng 422 -> hàng đợi kẹt mãi, không sự kiện nào sau nó lên được server.
+        Nên gặp 422 thì chia đôi lô, gửi từng nửa: nửa hợp lệ được lưu, nửa lỗi chia tiếp cho tới
+        khi còn đúng 1 sự kiện sai -> đánh dấu "bị từ chối", không gửi lại (tài liệu server mục 7).
+        1 sự kiện sai trong lô 100 tốn thêm khoảng 14 request, chỉ 1 lần.
+        Lỗi khác (mất mạng, 5xx, 403) thì ném ra như cũ: phần chưa gửi vẫn nằm trong hàng đợi.
+        """
+        try:
+            self.call("POST", "/agent/events", {"device_id": self.device_id, "events": events})
+        except urllib.error.HTTPError as e:
+            if e.code != 422:
+                raise
+            if len(events) > 1:
+                mid = len(events) // 2
+                return self._send_batch(events[:mid]) + self._send_batch(events[mid:])
+            log.error("Server từ chối sự kiện %s (HTTP 422: %s) -> bỏ khỏi hàng đợi, không gửi lại",
+                      json.dumps(events[0], ensure_ascii=False), _error_body(e))
+            self.cache.mark_rejected([events[0]["event_id"]])
+            return 0
+        self.cache.mark_sent([e["event_id"] for e in events])
+        return len(events)
 
     def _set_online(self, online, error):
         """Chỉ ghi log lúc đổi trạng thái (mất mạng 1 giờ không sinh ra 60 dòng log)."""

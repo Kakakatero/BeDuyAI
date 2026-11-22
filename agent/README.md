@@ -112,6 +112,13 @@ Thử chặn app đã đổi tên (câu hỏi vấn đáp "đổi notepad.exe th
 4. Trong ~2 giây tiến trình bị đóng, Tray UI báo "đã đổi tên thành game.exe nhưng vẫn nhận ra nhờ mã SHA-256".
    `ping.exe` gốc trong `C:\Windows` vẫn chạy bình thường (agent không đụng tới thư mục Windows).
 
+Kiểm thử tự động phần gửi sự kiện (không cần server, cần `pip install pytest`):
+
+```bash
+cd agent
+python -m pytest test_offline_handler.py -v
+```
+
 ## 4. Cho Windows dùng DNS proxy
 
 Mặc định Windows hỏi DNS của router. Phải đổi DNS của card mạng sang proxy (cửa sổ **Administrator**, thay `Wi-Fi` bằng tên card, xem bằng `netsh interface show interface`):
@@ -206,7 +213,8 @@ Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đư
 | 400 | `/enroll` | báo "mã sai, hết hạn hoặc đã dùng" |
 | 409 | `/enroll` | báo "`device_id` đã ghép đôi rồi" |
 | 401 | `/agent/*` | refresh rồi thử lại 1 lần |
-| 403, 422 | `/agent/*` | ghi log, sự kiện vẫn nằm trong hàng đợi |
+| 403 | `/agent/*` | lỗi cấu hình (`device_id` không khớp token): ghi log, sự kiện vẫn nằm trong hàng đợi |
+| 422 | `/agent/events` | có sự kiện sai dạng: chia đôi lô gửi lại để tìm đúng sự kiện sai, đánh dấu nó "bị từ chối" (không gửi lại), các sự kiện khác vẫn lên server |
 | mất mạng / 5xx | mọi nơi | giữ hàng đợi, thử lại ở heartbeat sau |
 
 **Heartbeat** — `GET /agent/policy?device_id=win-01&applied_version=3`, header `Authorization: Bearer <access_token>`. Server trả:
@@ -247,6 +255,9 @@ Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đư
 ```
 
 - Server trả 200 + JSON (vd `{"received": 100, "stored": 98, "duplicate": 2}`). Agent chỉ đánh dấu "đã gửi" khi nhận 200.
+- Server lưu cả lô hoặc không lưu gì, nên 1 sự kiện sai dạng làm cả lô bị 422. Nếu cứ gửi lại y nguyên thì hàng đợi kẹt mãi.
+  Agent chia đôi lô và gửi từng nửa cho tới khi còn đúng sự kiện sai, ghi log kèm lý do server trả về,
+  rồi đánh dấu nó `sent = 2` trong bảng `events` (giữ lại để xem, tự xóa sau 90 ngày). 1 sự kiện sai trong lô 100 tốn thêm khoảng 14 request, chỉ 1 lần.
 - Server nhớ `event_id` theo từng thiết bị, gặp trùng thì bỏ qua (không báo lỗi): nếu câu trả lời bị mất trên đường về, agent gửi lại cả lô.
 - Event do lệnh khẩn sinh ra: `locked` với subject `parent`; `override_granted` với subject `add_time`, `duration_sec` = số giây được cộng.
 

@@ -10,6 +10,8 @@ Giao thức: không có (chỉ đọc/ghi file SQLite trên ổ đĩa).
 Ba bảng:
   kv      : lưu cặp khóa -> giá trị JSON (policy hiện tại, bộ đếm quota, token thiết bị...)
   events  : hàng đợi sự kiện, event_id là PRIMARY KEY nên KHÔNG thể trùng.
+            Cột sent: 0 = chưa gửi, 1 = server đã nhận,
+            2 = server từ chối vì sai dạng (HTTP 422): giữ lại để xem lỗi, không gửi lại.
   dns_log : mọi truy vấn DNS đi qua proxy (thời điểm, tên miền, loại bản ghi, quyết định).
 Dữ liệu cũ hơn 90 ngày tự xóa (đề F3).
 """
@@ -99,6 +101,16 @@ class LocalCache:
                 "UPDATE events SET sent = 1 WHERE event_id = ?", [(i,) for i in event_ids]
             )
 
+    def mark_rejected(self, event_ids):
+        """Server trả 422 cho sự kiện này (sai dạng) -> gửi lại cũng vô ích, bỏ khỏi hàng đợi.
+
+        Không xóa ngay: giữ trong bảng (sent = 2) để xem lại vì sao sai, tự xóa sau 90 ngày.
+        """
+        with self._lock, self._db:
+            self._db.executemany(
+                "UPDATE events SET sent = 2 WHERE event_id = ?", [(i,) for i in event_ids]
+            )
+
     # ---------- dns_log ----------
     def add_dns_log(self, rows):
         """rows = [(ts, domain, qtype, action)]. Ghi cả lô trong 1 lần commit (nhanh hơn ghi từng dòng)."""
@@ -107,12 +119,12 @@ class LocalCache:
                 self._db.executemany("INSERT INTO dns_log VALUES (?, ?, ?, ?)", rows)
 
     def prune(self, keep_days=90):
-        """Xóa log DNS và sự kiện ĐÃ GỬI cũ hơn keep_days ngày. Sự kiện chưa gửi thì giữ lại."""
+        """Xóa log DNS và sự kiện ĐÃ GỬI hoặc BỊ TỪ CHỐI cũ hơn keep_days ngày. Sự kiện chưa gửi thì giữ lại."""
         cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat(timespec="seconds")
         with self._lock, self._db:
             self._db.execute("DELETE FROM dns_log WHERE ts < ?", (cutoff,))
             self._db.execute(
-                "DELETE FROM events WHERE sent = 1 AND json_extract(body, '$.ts') < ?", (cutoff,)
+                "DELETE FROM events WHERE sent IN (1, 2) AND json_extract(body, '$.ts') < ?", (cutoff,)
             )
 
     def close(self):
