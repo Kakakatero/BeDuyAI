@@ -5,7 +5,7 @@ Phần chạy trên máy của trẻ. Người phụ trách: **Trí**. Server Fa
 ```
 Trình duyệt ──DNS/UDP 53──► dns_proxy (127.0.0.1:53, [::1]:53) ──► 8.8.8.8:53
                                    │ chặn → NXDOMAIN
-agent_service.py (SYSTEM) ──HTTP GET /policy + POST /events mỗi 60s──► Server FastAPI
+agent_service.py (SYSTEM) ──HTTP GET /agent/policy + POST /agent/events mỗi 60s──► Server FastAPI
         │                 ◄══ WebSocket /ws/agent (luôn mở, server đẩy lệnh khẩn) ══
         ▲  HTTP 127.0.0.1:47800 /status (token cục bộ)
 tray_ui.py (quyền user của trẻ) ─ biểu tượng khay + popup HTML/CSS
@@ -41,8 +41,8 @@ pip install -r requirements.txt
 |---|---|
 | `server_url` | Địa chỉ server của Trình. Cùng máy: `http://127.0.0.1:8000`. Máy khác trong LAN: dùng IP LAN của máy server, vd `https://192.168.1.10:8443` |
 | `server_ca_file` | Đường dẫn file chứng chỉ (.pem) của server khi dùng HTTPS tự ký. Có giá trị thì agent **chỉ** tin chứng chỉ này (pinning) |
-| `device_id` | Mã thiết bị (sau này lấy từ bước ghép đôi) |
-| `heartbeat_interval` | Số giây giữa 2 lần GET /policy (đề yêu cầu policy có hiệu lực ≤ 60 giây) |
+| `device_id` | Tên máy này, gửi lên server lúc ghép đôi (mỗi máy 1 tên, trùng thì server trả 409) |
+| `heartbeat_interval` | Số giây giữa 2 lần GET /agent/policy (đề yêu cầu policy có hiệu lực ≤ 60 giây) |
 | `dns_upstream` | DNS thật để chuyển tiếp miền hợp lệ |
 | `dns_port` | Cổng DNS proxy, mặc định 53 |
 | `local_api_port` | Cổng API nội bộ giữa Service và Tray UI (chỉ nghe 127.0.0.1) |
@@ -54,16 +54,23 @@ Thông tin bí mật **không** ghi vào file code, mà đặt bằng biến mô
 | Biến | Ý nghĩa |
 |---|---|
 | `BEDUYAI_POLICY_KEY` | Khóa bí mật dùng chung với server để kiểm tra chữ ký HMAC của policy. Không có thì agent từ chối mọi policy mới |
-| `BEDUYAI_DEVICE_TOKEN` | Token thiết bị, gửi trong header `Authorization: Bearer ...` |
 | `BEDUYAI_DATA_DIR` | (Tùy chọn) đổi thư mục dữ liệu, tiện khi thử nghiệm |
 
+Token thiết bị **không** đặt bằng tay: agent tự lấy khi ghép đôi và lưu trong bảng `kv` của `agent_cache.db`.
+
 ## 3. Chạy thử (chế độ console, không cần cài service)
+
+Ghép đôi (1 lần): bố mẹ đăng nhập web, tạo mã ghép đôi 8 ký tự (sống 10 phút), rồi trên máy trẻ:
+
+```bash
+set BEDUYAI_POLICY_KEY=khoa-bi-mat-chung-voi-server
+python agent_service.py pair K7M2QX4P
+```
 
 Cửa sổ 1 — agent:
 
 ```bash
 set BEDUYAI_POLICY_KEY=khoa-bi-mat-chung-voi-server
-set BEDUYAI_DEVICE_TOKEN=token-thiet-bi
 python agent_service.py console
 ```
 
@@ -145,7 +152,7 @@ python agent_service.py install
 Đặt biến môi trường riêng cho service (service không đọc biến `set` ở cửa sổ dòng lệnh):
 
 ```bash
-reg add HKLM\SYSTEM\CurrentControlSet\Services\BeDuyAIAgent /v Environment /t REG_MULTI_SZ /d "BEDUYAI_POLICY_KEY=khoa-bi-mat\0BEDUYAI_DEVICE_TOKEN=token-thiet-bi" /f
+reg add HKLM\SYSTEM\CurrentControlSet\Services\BeDuyAIAgent /v Environment /t REG_MULTI_SZ /d "BEDUYAI_POLICY_KEY=khoa-bi-mat" /f
 ```
 
 Tự khởi động lại khi bị tắt (Service Recovery Options của SCM), và tự chạy khi bật máy:
@@ -173,32 +180,36 @@ Tài khoản của trẻ **không** được thuộc nhóm Administrators.
 
 Log: `C:\ProgramData\BeDuyAI\agent.log`. Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`.
 
-## 6. Hợp đồng dữ liệu với server (cần chốt với Trình)
+## 6. Hợp đồng dữ liệu với server (đã chạy thử với server của Trình ngày 22/11)
 
-### Trả lời mục 8 trong `GIAO-TIEP-AGENT.md` của Trình
+Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đường `/policy`, `/events` (không có `/agent`) là của web bố mẹ, dùng cookie.
 
-1. `policy_id` = `policy_version` dạng chuỗi (`"3"`): **đồng ý**, agent đã đổi theo.
-2. Agent hỏi `GET /policy` **60 giây/lần** (khóa `heartbeat_interval` trong `config.json`), chính lần hỏi này là heartbeat nên không cần `POST /heartbeat` riêng.
-3. `duration_sec` của app: một `app_stop` mang **tổng số giây** của lần chạy đó (từ lúc mở tới lúc tắt). Agent chưa gửi `app_start`/`app_stop`, sẽ làm tiếp.
-4. Lệnh khẩn dưới 5 giây: **có cần**. Phía agent đã làm xong WebSocket (đo được 0,6-1,0 giây), chỉ chờ server có `/ws/agent`.
+### Trả lời các câu Trình hỏi
 
-### Chỗ server hiện tại (ngày 16/11) chưa khớp với agent
+1. **Khóa HMAC:** đúng, server và agent dùng chung 1 khóa trong biến môi trường `BEDUYAI_POLICY_KEY`. Trình tạo khóa (`secrets.token_hex(32)`), gửi riêng cho Trí, không đưa lên Git. Chạy service thì đặt khóa bằng `reg add` ở mục 5.
+   Giới hạn: khóa nằm trên máy trẻ; ai đọc được khóa thì tự ký được policy giả. Sau này nên đổi sang chữ ký khóa công khai (Ed25519: server giữ khóa bí mật, agent chỉ có khóa công khai).
+2. **`event_id`:** đồng ý không lưu thành trường thứ 8 của sự kiện. Nhưng `event_id` phải là mã của **từng sự kiện**, không phải của cả lô: lô gửi lại có thể khác lô cũ (đã thêm sự kiện mới) nên server phải nhận ra từng sự kiện đã lưu. Server hiện băm `device_id:event_id` thành `event_hash` là đúng ý này.
+3. **Lưu token ở đâu:** bảng `kv` trong `agent_cache.db` (khóa `device_tokens`), đúng như Trình đề xuất. Mỗi lần refresh agent lưu **cả hai** token mới.
+4. **`child_id` = `null`:** chấp nhận tới khi server có tính năng gắn bé với thiết bị.
+5. **Lệnh khẩn dưới 5 giây:** có cần. Agent đã có WebSocket (`websocket_client.py`), dùng đúng gói lệnh và `check_command` mô tả ở dưới; chỉ chờ server có `/ws/agent`.
+6. **`policy_id`** = `policy_version` dạng chuỗi; `duration_sec` của app: `app_stop` mang tổng số giây của lần chạy đó (agent chưa gửi `app_start`/`app_stop`).
 
-Đã chạy thử agent gọi server bản `main.py` mới nhất:
+### Luồng token
 
-| Việc | Agent gửi | Server hiện tại | Kết quả |
-|---|---|---|---|
-| Xác thực | `Authorization: Bearer <token thiết bị>` | cookie `session` của phụ huynh | 401 |
-| `GET /policy` | cần `{"policy": {...}, "signature"}` | trả policy phẳng, không ký | agent bỏ qua (thiếu chữ ký) |
-| `POST /events` | 1 lô `{"device_id", "events": [...]}` | từng event một | 422 |
-| Chống trùng | `event_id` (uuid4) | hash của 7 trường | cả hai đều chống được gửi lại; nhưng hash 7 trường gộp nhầm 2 lần chặn thật cùng 1 giây, nên đề nghị dùng `event_id` |
-| Lệnh khẩn | WebSocket `/ws/agent` | chưa có | 404 |
+1. `python agent_service.py pair <mã>` gọi `POST /enroll {"code", "device_id"}` (không cần token) → lưu cặp `access_token` (15 phút) + `refresh_token` (30 ngày, dùng 1 lần).
+2. Mọi request `/agent/...` gửi header `Authorization: Bearer <access_token>`.
+3. Server trả **401** → agent gọi `POST /token/refresh {"refresh_token"}`, lưu cặp mới, gửi lại request đúng 1 lần.
+4. `/token/refresh` cũng trả 401 (hết 30 ngày hoặc máy bị bố mẹ gỡ) → agent xóa token, ghi log "phải ghép đôi lại", vẫn chạy bằng policy đã lưu (fail-closed).
 
-Agent **không** đăng nhập bằng mật khẩu phụ huynh (để mật khẩu trên máy của trẻ là trẻ đọc được). Mấy việc ở bảng trên đều nằm trong danh sách tuần 3 của Trình (token thiết bị, HMAC, WebSocket), nên chờ server làm xong rồi chạy thử lại.
+| Mã | Ở đâu | Agent làm gì |
+|---|---|---|
+| 400 | `/enroll` | báo "mã sai, hết hạn hoặc đã dùng" |
+| 409 | `/enroll` | báo "`device_id` đã ghép đôi rồi" |
+| 401 | `/agent/*` | refresh rồi thử lại 1 lần |
+| 403, 422 | `/agent/*` | ghi log, sự kiện vẫn nằm trong hàng đợi |
+| mất mạng / 5xx | mọi nơi | giữ hàng đợi, thử lại ở heartbeat sau |
 
-Lưu ý: khi chưa ghép đôi, `child_id` trong `default_policy` là `null`, server sẽ từ chối event (422). Sau khi có ghép đôi, server phải gửi `child_id` trong policy.
-
-**Heartbeat** — `GET /policy?device_id=win-01&applied_version=3`, header `Authorization: Bearer <token>`. Server trả:
+**Heartbeat** — `GET /agent/policy?device_id=win-01&applied_version=3`, header `Authorization: Bearer <access_token>`. Server trả:
 
 ```json
 {
@@ -226,7 +237,7 @@ Lưu ý: khi chưa ghép đôi, `child_id` trong `default_policy` là `null`, se
 - `schedule`: `null` hoặc 7 chuỗi (Thứ 2 → Chủ nhật), mỗi chuỗi 48 ký tự `1`/`0` (ô 30 phút).
 - `applied_version` cho server biết agent đang áp dụng bản nào (dùng để đo độ trễ policy).
 
-**Gửi event** — `POST /events`, header `Authorization: Bearer <token>`. Gửi sau mỗi heartbeat thành công, mỗi lô tối đa 100 event (cũ nhất trước). Mỗi event đúng 7 trường của đề + `event_id`:
+**Gửi event** — `POST /agent/events`, header `Authorization: Bearer <access_token>`. Gửi sau mỗi heartbeat thành công, mỗi lô tối đa 100 event (cũ nhất trước). Mỗi event đúng 7 trường của đề + `event_id`:
 
 ```json
 {"device_id": "win-01", "events": [
@@ -235,8 +246,8 @@ Lưu ý: khi chưa ghép đôi, `child_id` trong `default_policy` là `null`, se
 ]}
 ```
 
-- Server trả 200 + JSON (vd `{"accepted": 98, "duplicates": 2}`). Agent chỉ đánh dấu "đã gửi" khi nhận 200.
-- Cột `event_id` trên server phải **UNIQUE**, gặp trùng thì bỏ qua (không báo lỗi): nếu câu trả lời bị mất trên đường về, agent gửi lại cả lô.
+- Server trả 200 + JSON (vd `{"received": 100, "stored": 98, "duplicate": 2}`). Agent chỉ đánh dấu "đã gửi" khi nhận 200.
+- Server nhớ `event_id` theo từng thiết bị, gặp trùng thì bỏ qua (không báo lỗi): nếu câu trả lời bị mất trên đường về, agent gửi lại cả lô.
 - Event do lệnh khẩn sinh ra: `locked` với subject `parent`; `override_granted` với subject `add_time`, `duration_sec` = số giây được cộng.
 
 **Lệnh khẩn** — WebSocket `ws://<server>/ws/agent?device_id=win-01` (`wss://` nếu server dùng https), header `Authorization: Bearer <token>`.
@@ -285,5 +296,5 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ (chỉ dựa vào idle).
 - Chỉnh đồng hồ **tiến** 1 ngày sẽ được quota mới (lùi thì không). Cần đối chiếu giờ server.
 - DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được DoH (DNS qua HTTPS) hay khi trẻ tự đổi DNS (cần quyền admin).
-- Khóa HMAC và token đặt trong biến môi trường: tài khoản thường vẫn đọc được registry. Nên chuyển sang DPAPI.
+- Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry. Token thiết bị nằm trong `agent_cache.db`, mà thư mục dữ liệu cho tài khoản thường quyền đọc (Tray UI cần đọc `local_token`): trẻ đọc được token thì giả làm máy để gửi sự kiện giả. Nên mã hóa bằng DPAPI.
 - Server dựng lại từ đầu (policy_version quay về 1) thì agent bỏ qua vì phiên bản nhỏ hơn bản đang có.

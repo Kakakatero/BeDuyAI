@@ -8,7 +8,7 @@ Liên quan OSI: file này KHÔNG gửi gói tin nào. Nó tồn tại vì mạng
 Giao thức: không có (chỉ đọc/ghi file SQLite trên ổ đĩa).
 
 Ba bảng:
-  kv      : lưu cặp khóa -> giá trị JSON (policy hiện tại, bộ đếm quota...)
+  kv      : lưu cặp khóa -> giá trị JSON (policy hiện tại, bộ đếm quota, token thiết bị...)
   events  : hàng đợi sự kiện, event_id là PRIMARY KEY nên KHÔNG thể trùng.
   dns_log : mọi truy vấn DNS đi qua proxy (thời điểm, tên miền, loại bản ghi, quyết định).
 Dữ liệu cũ hơn 90 ngày tự xóa (đề F3).

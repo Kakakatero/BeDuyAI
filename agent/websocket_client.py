@@ -35,7 +35,6 @@ Giao thức: WebSocket (ws://, hoặc wss:// = WebSocket bên trong TLS) trên T
 
 import json
 import logging
-import os
 from urllib.parse import quote
 
 import websocket  # pip install websocket-client
@@ -51,9 +50,11 @@ def ws_url(server_url, device_id):
 
 
 class WsClient:
-    def __init__(self, url, ssl_context, on_command, stop_event):
-        """on_command(message) -> chuỗi mô tả kết quả, hoặc ném lỗi nếu không áp dụng được."""
+    def __init__(self, url, ssl_context, on_command, stop_event, get_token):
+        """on_command(message) -> chuỗi mô tả kết quả, hoặc ném lỗi nếu không áp dụng được.
+        get_token() -> access token hiện tại (heartbeat tự đổi token mới mỗi 15 phút)."""
         self.url = url
+        self.get_token = get_token
         self.ssl_context = ssl_context
         self.on_command = on_command
         self.stop_event = stop_event
@@ -86,7 +87,7 @@ class WsClient:
         # chứng chỉ với heartbeat] -> HTTP GET có "Upgrade: websocket" (tầng 7) -> chờ "101".
         ws = websocket.create_connection(
             self.url, timeout=10,
-            header=[f"Authorization: Bearer {os.environ.get('BEDUYAI_DEVICE_TOKEN', '')}"],
+            header=[f"Authorization: Bearer {self.get_token()}"],
             sslopt={"context": self.ssl_context},
         )
         self.connected = True

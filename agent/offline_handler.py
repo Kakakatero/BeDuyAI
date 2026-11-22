@@ -12,9 +12,12 @@ Khi mất mạng = không có kết nối TCP tới server IP.
   ở tầng 7 (lỗi HTTPError) -> vẫn tính là ONLINE.
 
 Giao thức: HTTP/HTTPS.
-  - GET  /policy  : heartbeat (agent_service.py gọi qua hàm call() ở đây)
-  - POST /events  : gửi lô sự kiện. Thân request là JSON. Đóng gói: HTTP (tầng 7)
-                    -> [TLS tầng 6 nếu https] -> TCP (tầng 4) -> IP (tầng 3).
+  - POST /enroll        : ghép đôi lần đầu bằng mã 8 ký tự -> nhận cặp token thiết bị
+  - POST /token/refresh : access token (15 phút) hết hạn -> đổi cặp token mới
+  - GET  /agent/policy  : heartbeat (agent_service.py gọi qua hàm call() ở đây)
+  - POST /agent/events  : gửi lô sự kiện. Thân request là JSON. Đóng gói: HTTP (tầng 7)
+                          -> [TLS tầng 6 nếu https] -> TCP (tầng 4) -> IP (tầng 3).
+  Đường /policy và /events (không có /agent) là của web bố mẹ, dùng cookie -> agent không gọi.
 
 Nhóm chọn FAIL-CLOSED: có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang".
   1. Mất kết nối server: vẫn dùng policy đã lưu trong SQLite (local_cache.py), vẫn chặn web/app,
@@ -33,7 +36,6 @@ Chống trùng sự kiện:
 import http.client
 import json
 import logging
-import os
 import time
 import urllib.error
 import urllib.request
@@ -43,9 +45,14 @@ TIMEOUT = 10        # chờ server tối đa 10 giây
 BATCH_SIZE = 100    # mỗi request gửi tối đa 100 sự kiện
 MAX_BATCHES = 50    # mỗi lần gửi bù tối đa 50 lô (5000 sự kiện), phần còn lại để lần sau
 
+class NotPairedError(Exception):
+    """Chưa ghép đôi nên chưa có token thiết bị để gọi server."""
+
+
 # Các lỗi có thể gặp khi gọi server: OSError (không có kết nối TCP, hoặc HTTPError),
-# HTTPException (kết nối đứt giữa chừng), ValueError (server trả về không phải JSON)
-SERVER_ERRORS = (OSError, http.client.HTTPException, ValueError)
+# HTTPException (kết nối đứt giữa chừng), ValueError (server trả về không phải JSON),
+# NotPairedError (chưa có token)
+SERVER_ERRORS = (OSError, http.client.HTTPException, ValueError, NotPairedError)
 
 
 class OfflineHandler:
@@ -56,18 +63,77 @@ class OfflineHandler:
         self.ssl_context = ssl_context
         self.online = False
         self.offline_since = None  # thời điểm (monotonic) bắt đầu mất kết nối, để ghi log
+        self._unpaired_logged = False
 
+    # ---------- token thiết bị ----------
+    def access_token(self):
+        """Access token đang lưu ("" nếu chưa ghép đôi). websocket_client.py cũng dùng hàm này."""
+        return (self.cache.get("device_tokens") or {}).get("access_token", "")
+
+    def save_tokens(self, tokens):
+        # Lưu CẢ HAI token: refresh token chỉ dùng được 1 lần, quên lưu cái mới là mất khả năng làm mới
+        self.cache.set("device_tokens", {"access_token": tokens["access_token"],
+                                         "refresh_token": tokens["refresh_token"]})
+        self._unpaired_logged = False
+
+    def enroll(self, code):
+        """Ghép đôi lần đầu (chạy 1 lần lúc cài đặt).
+
+        Request : POST /enroll  {"code": "K7M2QX4P", "device_id": "win-01"}
+                  Không cần token: mã 8 ký tự bố mẹ tạo trên web chính là giấy phép
+                  (sống 10 phút, dùng 1 lần) -> agent không cần biết mật khẩu bố mẹ.
+        Response: {"access_token": ..., "refresh_token": ..., "access_expires_in_sec": 900}
+        """
+        self.save_tokens(self._send("POST", "/enroll", {"code": code.strip(), "device_id": self.device_id}))
+
+    def refresh_tokens(self):
+        """Access token chỉ sống 15 phút. Hết hạn thì đổi cặp mới.
+
+        Request : POST /token/refresh  {"refresh_token": "..."}
+        Response: cặp token mới (refresh token cũ bị server hủy ngay).
+        Server trả 401 = refresh token hết hạn (30 ngày) hoặc máy đã bị bố mẹ gỡ -> phải ghép đôi lại.
+        """
+        old = self.cache.get("device_tokens") or {}
+        try:
+            tokens = self._send("POST", "/token/refresh", {"refresh_token": old.get("refresh_token", "")})
+        except urllib.error.HTTPError as e:
+            if e.code == 401:
+                self.cache.set("device_tokens", None)
+                log.error("Không làm mới được token -> phải ghép đôi lại (python agent_service.py pair <mã>)")
+            raise
+        self.save_tokens(tokens)
+        log.info("Đã đổi access token mới")
+
+    # ---------- gọi server ----------
     def call(self, method, path, body=None):
+        """Gọi 1 đường /agent/... của server, kèm header Authorization: Bearer <access token>.
+
+        Server trả 401 (access token hết hạn sau 15 phút) -> đổi token mới rồi gửi lại đúng 1 lần.
+        Lỗi thì ném 1 trong SERVER_ERRORS.
+        """
+        if not self.access_token():
+            if not self._unpaired_logged:
+                log.warning("Máy chưa ghép đôi -> chưa gọi server được. Chạy: python agent_service.py pair <mã 8 ký tự>")
+                self._unpaired_logged = True
+            raise NotPairedError("máy chưa ghép đôi")
+        try:
+            return self._send(method, path, body, self.access_token())
+        except urllib.error.HTTPError as e:
+            if e.code != 401:
+                raise
+        self.refresh_tokens()
+        return self._send(method, path, body, self.access_token())
+
+    def _send(self, method, path, body=None, token=None):
         """Gửi 1 HTTP request tới server và trả về JSON server trả lời.
 
-        Đồng thời cập nhật trạng thái online/offline. Lỗi thì ném 1 trong SERVER_ERRORS.
-        Header Authorization: Bearer <token thiết bị> để server biết máy nào đang gọi.
+        Đồng thời cập nhật trạng thái online/offline.
         """
         data = None if body is None else json.dumps(body, ensure_ascii=False).encode("utf-8")
-        request = urllib.request.Request(self.server_url + path, data=data, method=method, headers={
-            "Authorization": f"Bearer {os.environ.get('BEDUYAI_DEVICE_TOKEN', '')}",
-            "Content-Type": "application/json; charset=utf-8",
-        })
+        headers = {"Content-Type": "application/json; charset=utf-8"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"  # server biết máy nào đang gọi
+        request = urllib.request.Request(self.server_url + path, data=data, method=method, headers=headers)
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT, context=self.ssl_context) as response:
                 raw = response.read()
@@ -83,8 +149,10 @@ class OfflineHandler:
     def flush_events(self):
         """Gửi các sự kiện còn trong hàng đợi SQLite, mỗi lần 1 lô 100 cái, cũ nhất trước.
 
-        Request : POST /events   {"device_id": "win-01", "events": [{7 trường + event_id}, ...]}
-        Response: 200 + JSON, vd {"accepted": 98, "duplicates": 2}
+        Request : POST /agent/events   {"device_id": "win-01", "events": [{7 trường + event_id}, ...]}
+        Response: 200 + JSON, vd {"received": 100, "stored": 98, "duplicate": 2}
+        event_id nằm trong TỪNG sự kiện (không phải 1 mã cho cả lô): lô gửi lại có thể khác lô cũ
+        (đã có thêm sự kiện mới), server phải nhận ra từng sự kiện đã lưu.
         Chỉ đánh dấu "đã gửi" SAU KHI server trả 200. Lỗi giữa chừng thì lô đó vẫn nằm
         trong hàng đợi, lần sau gửi lại (server bỏ bản trùng nhờ event_id).
         Trả về số sự kiện đã gửi.
@@ -94,7 +162,7 @@ class OfflineHandler:
             events = self.cache.pending_events(BATCH_SIZE)
             if not events:
                 break
-            self.call("POST", "/events", {"device_id": self.device_id, "events": events})
+            self.call("POST", "/agent/events", {"device_id": self.device_id, "events": events})
             self.cache.mark_sent([e["event_id"] for e in events])
             sent += len(events)
         if sent:

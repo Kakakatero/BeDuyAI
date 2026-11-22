@@ -1,10 +1,11 @@
 """Agent Service - Windows Service chạy nền dưới tài khoản SYSTEM.
 
 Liên quan OSI:
-  - Heartbeat: HTTP GET /policy là tầng Application (tầng 7), gửi qua TCP (tầng 4)
+  - Ghép đôi: HTTP POST /enroll bằng mã 8 ký tự bố mẹ tạo trên web -> nhận token thiết bị.
+  - Heartbeat: HTTP GET /agent/policy là tầng Application (tầng 7), gửi qua TCP (tầng 4)
     tới địa chỉ IP của server (tầng 3). Nếu server_url là https:// thì có thêm
     TLS mã hóa (tầng 6) trước khi xuống TCP.
-  - Gửi sự kiện: HTTP POST /events theo lô, có mạng lại thì gửi bù (xem offline_handler.py).
+  - Gửi sự kiện: HTTP POST /agent/events theo lô, có mạng lại thì gửi bù (xem offline_handler.py).
   - Lệnh khẩn: WebSocket, kết nối TCP luôn mở để server đẩy lệnh xuống (xem websocket_client.py).
   - API nội bộ cho Tray UI: HTTP server tại 127.0.0.1 (loopback, gói tin không ra khỏi máy).
   - DNS proxy: DNS qua UDP cổng 53 (xem dns_proxy.py).
@@ -13,6 +14,7 @@ Chức năng: tải policy, nhận lệnh khẩn -> áp dụng cho DNS proxy, b�
 -> báo trạng thái cho Tray UI, ghi log DNS và sự kiện vào SQLite.
 
 Cách chạy:
+  python agent_service.py pair K7M2QX4P   ghép đôi với tài khoản bố mẹ (chạy 1 lần, mã lấy trên web)
   python agent_service.py console    chạy thử trong cửa sổ dòng lệnh (Ctrl+C để dừng)
   python agent_service.py install    cài thành Windows Service (cần quyền Administrator)
   python agent_service.py start | stop | remove
@@ -29,6 +31,7 @@ import ssl
 import sys
 import threading
 import time
+import urllib.error
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -45,7 +48,7 @@ import win32ts  # noqa: E402
 from app_monitor import AppMonitor  # noqa: E402
 from dns_proxy import DnsProxy, build_rules  # noqa: E402
 from local_cache import LocalCache  # noqa: E402
-from offline_handler import SERVER_ERRORS, OfflineHandler  # noqa: E402
+from offline_handler import SERVER_ERRORS, NotPairedError, OfflineHandler  # noqa: E402
 from quota_manager import QuotaManager, in_schedule  # noqa: E402
 from websocket_client import WsClient, ws_url  # noqa: E402
 
@@ -143,7 +146,7 @@ class Agent:
         self.token = secrets.token_hex(16)  # token cục bộ, Tray UI phải gửi kèm khi hỏi trạng thái
         self.stop_event = threading.Event()
         self.ws = WsClient(ws_url(self.config["server_url"], self.config["device_id"]),
-                           self.ssl_context, self.handle_command, self.stop_event)
+                           self.ssl_context, self.handle_command, self.stop_event, self.link.access_token)
         self._notice_ids = itertools.count(1)
         self.notice = {"id": 0, "text": ""}
         self.last_blocked = None
@@ -216,23 +219,24 @@ class Agent:
 
     # ---------- heartbeat tới server ----------
     def heartbeat(self):
-        """Gửi HTTP GET /policy tới server (mặc định 60 giây/lần).
+        """Gửi HTTP GET /agent/policy tới server (mặc định 60 giây/lần).
 
-        Request : GET /policy?device_id=win-01&applied_version=3
-                  Header: Authorization: Bearer <token thiết bị>
+        Request : GET /agent/policy?device_id=win-01&applied_version=3
+                  Header: Authorization: Bearer <access token thiết bị, có được sau khi ghép đôi>
                   (applied_version cho server biết agent đang áp dụng phiên bản nào)
         Response: 200 + JSON {"policy": {...}, "signature": "<HMAC-SHA256 dạng hex>"}
         Đóng gói khi gửi: HTTP (tầng 7) -> [TLS mã hóa, tầng 6, nếu https]
           -> TCP tới cổng của server (tầng 4) -> IP của server (tầng 3)
           -> Ethernet/Wi-Fi (tầng 2, 1) -> switch/router trong LAN.
-        Heartbeat thành công = có mạng -> gửi luôn các sự kiện đang xếp hàng (POST /events).
+        Heartbeat thành công = có mạng -> gửi luôn các sự kiện đang xếp hàng (POST /agent/events).
         """
-        path = (f"/policy?device_id={quote(self.config['device_id'])}"
+        path = (f"/agent/policy?device_id={quote(self.config['device_id'])}"
                 f"&applied_version={self.policy.get('policy_version', 0)}")
         try:
             body = self.link.call("GET", path)
         except SERVER_ERRORS as e:
-            if self.link.online:  # có kết nối TCP nhưng server báo lỗi (vd 401 sai token)
+            # có kết nối TCP nhưng server báo lỗi (vd 401). Chưa ghép đôi thì offline_handler đã báo rồi.
+            if self.link.online and not isinstance(e, NotPairedError):
                 log.warning("Heartbeat bị server từ chối: %s", e)
             return  # offline: offline_handler đã ghi log, tiếp tục dùng policy trong cache
         try:
@@ -379,8 +383,27 @@ class BeDuyAIService(win32serviceutil.ServiceFramework):
         self.agent.run()
 
 
+def pair(code):
+    """Ghép đôi máy này với tài khoản bố mẹ. Token lưu vào agent_cache.db, service đang chạy tự dùng."""
+    agent = Agent()
+    try:
+        agent.link.enroll(code)
+    except urllib.error.HTTPError as e:
+        why = {400: "mã sai, hết hạn (10 phút) hoặc đã dùng -> nhờ bố mẹ tạo mã mới",
+               409: "device_id này đã ghép đôi rồi -> nhờ bố mẹ gỡ máy cũ trên web"}
+        print("Ghép đôi thất bại:", why.get(e.code, f"server trả lỗi HTTP {e.code}"))
+    except SERVER_ERRORS as e:
+        print("Không kết nối được server:", e)
+    else:
+        print("Ghép đôi thành công. Token đã lưu trong", agent.data_dir / "agent_cache.db")
+    finally:
+        agent.cache.close()
+
+
 if __name__ == "__main__":
-    if sys.argv[1:] == ["console"]:
+    if len(sys.argv) == 3 and sys.argv[1] == "pair":
+        pair(sys.argv[2])
+    elif sys.argv[1:] == ["console"]:
         try:
             Agent().run()
         except KeyboardInterrupt:
