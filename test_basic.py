@@ -1,5 +1,6 @@
 import os
 import tempfile
+import time
 
 os.environ["BEDUYAI_DB"] = os.path.join(tempfile.mkdtemp(), "test.db")
 os.environ["BEDUYAI_POLICY_KEY"] = "khoa-chi-dung-de-thu-nghiem"
@@ -359,3 +360,47 @@ def test_agent_events_accepts_null_child_id():
     events = make_events("ev-dev6", 1)
     assert events[0]["child_id"] is None
     assert post_batch(tok, "ev-dev6", events).status_code == 200
+
+# ---- Nhịp tim: biết máy nào đang trực tuyến ----
+def device_row(parent, device_id):
+    return next(d for d in parent.get("/devices").json() if d["device_id"] == device_id)
+
+
+def test_device_is_offline_until_it_calls():
+    parent, tok = enroll_with_parent("hb1@test.com", "hb-dev1")
+    assert device_row(parent, "hb-dev1")["online"] is False
+    get_policy("hb-dev1", bearer(tok))
+    assert device_row(parent, "hb-dev1")["online"] is True
+
+
+def test_policy_call_records_applied_version():
+    parent, tok = enroll_with_parent("hb2@test.com", "hb-dev2")
+    TestClient(app).get("/agent/policy", params={"device_id": "hb-dev2", "applied_version": 7},
+                        headers=bearer(tok))
+    assert device_row(parent, "hb-dev2")["applied_version"] == 7
+
+
+def test_events_call_marks_device_online():
+    parent, tok = enroll_with_parent("hb3@test.com", "hb-dev3")
+    post_batch(tok, "hb-dev3", make_events("hb-dev3", 1))
+    assert device_row(parent, "hb-dev3")["online"] is True
+
+
+def test_heartbeat_requires_device_token():
+    parent, tok = enroll_with_parent("hb4@test.com", "hb-dev4")
+    body = {"device_id": "hb-dev4", "agent_version": "0.1"}
+    assert TestClient(app).post("/heartbeat", json=body).status_code == 401
+    wrong = {"device_id": "may-khac", "agent_version": "0.1"}
+    assert TestClient(app).post("/heartbeat", json=wrong, headers=bearer(tok)).status_code == 403
+    assert TestClient(app).post("/heartbeat", json=body, headers=bearer(tok)).status_code == 200
+    assert device_row(parent, "hb-dev4")["online"] is True
+
+
+def test_device_goes_offline_after_90_seconds():
+    import main
+    parent, tok = enroll_with_parent("hb5@test.com", "hb-dev5")
+    get_policy("hb-dev5", bearer(tok))
+    with main.db() as conn:
+        conn.execute("UPDATE devices SET last_seen = ? WHERE device_id = ?",
+                     (time.time() - 200, "hb-dev5"))
+    assert device_row(parent, "hb-dev5")["online"] is False

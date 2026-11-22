@@ -161,12 +161,12 @@ class Heartbeat(BaseModel):
     agent_version: str
 
 @app.post("/heartbeat")
-def heartbeat(hb: Heartbeat):
+def heartbeat(hb: Heartbeat, request: Request):
+    token_device, owner_id = device_auth(request)
+    if hb.device_id != token_device:
+        raise HTTPException(status_code=403, detail="Token không thuộc thiết bị này")
     with db() as conn:
-        conn.execute(
-            "UPDATE devices SET last_seen = ? WHERE device_id = ?",
-            (time.time(), hb.device_id),
-        )
+        touch_device(conn, token_device)
     return {"received": True, "device_id": hb.device_id}
 
 ### Gửi dữ liệu với POST - End
@@ -374,13 +374,15 @@ def list_devices(request: Request):
     now = time.time()
     with db() as conn:
         rows = conn.execute(
-            "SELECT device_id, last_seen FROM devices WHERE owner_id = ? ORDER BY device_id",
+            "SELECT device_id, last_seen, applied_version FROM devices "
+            "WHERE owner_id = ? ORDER BY device_id",
             (user["id"],),
         ).fetchall()
     return [
         {
             "device_id": r["device_id"],
             "last_seen": r["last_seen"],
+            "applied_version": r["applied_version"],
             "online": bool(r["last_seen"] and (now - r["last_seen"] <= 90)),
         }
         for r in rows
@@ -519,6 +521,7 @@ def agent_policy(request: Request, device_id: str, applied_version: int = 0):
     if device_id != token_device:
         raise HTTPException(status_code=403, detail="Token không thuộc thiết bị này")
     with db() as conn:
+        touch_device(conn, token_device, applied_version)
         p = load_policy(conn, owner_id)
     policy = to_agent_policy(p)
     return {"policy": policy, "signature": sign(policy)}
@@ -662,6 +665,7 @@ def agent_events(batch: EventBatch, request: Request):
         raise HTTPException(status_code=403, detail="Sự kiện không thuộc thiết bị của token này")
     stored = 0
     with db() as conn:  # cả lô là một giao dịch: lưu hết hoặc không lưu gì
+        touch_device(conn, token_device)
         for e in batch.events:
             key = hashlib.sha256(f"{token_device}:{e.event_id}".encode()).hexdigest()
             cur = conn.execute(
@@ -675,3 +679,19 @@ def agent_events(batch: EventBatch, request: Request):
     return {"received": len(batch.events), "stored": stored,
             "duplicate": len(batch.events) - stored}
 ### Nhận sự kiện theo lô - End
+
+### Ghi lại lần cuối thấy thiết bị (nhịp tim)
+with db() as conn:
+    try:
+        conn.execute("ALTER TABLE devices ADD COLUMN applied_version INTEGER")
+    except sqlite3.OperationalError:
+        pass  # cột đã có từ trước
+
+def touch_device(conn, device_id, applied_version=None):
+    if applied_version is None:
+        conn.execute("UPDATE devices SET last_seen = ? WHERE device_id = ?",
+                     (time.time(), device_id))
+    else:
+        conn.execute("UPDATE devices SET last_seen = ?, applied_version = ? WHERE device_id = ?",
+                     (time.time(), applied_version, device_id))
+### Nhịp tim - End
