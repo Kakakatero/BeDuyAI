@@ -62,6 +62,8 @@
     login: 'Đăng nhập tài khoản phụ huynh',
     device_added: 'Gán thiết bị mới',
     device_removed: 'Thu hồi thiết bị',
+    pairing_code_created: 'Tạo mã ghép đôi thiết bị',
+    device_paired: 'Ghép đôi thiết bị thành công',
     policy_updated: 'Cập nhật chính sách & quota',
     events_deleted: 'Xóa lịch sử sự kiện',
   };
@@ -366,19 +368,44 @@
     return `<div class="page-intro"><div><p class="tag"><span class="tag-avatar">${child().emoji}</span>Đội của ${esc(child().name)}</p><h1>${title}</h1><p>${desc}</p></div>${extra || '<img class="intro-sun" src="assets/sun.svg" alt="">'}</div>`;
   }
 
+  function deviceAppliedBadge(d) {
+    if (!d) return '';
+    const serverVer = server.policy.policy_version;
+    if (d.applied_version === null || d.applied_version === undefined) {
+      return badge('Chưa áp quy tắc', 'yellow');
+    }
+    if (d.applied_version >= serverVer) {
+      return badge(`Đã áp quy tắc v${d.applied_version}`, 'green');
+    }
+    return badge(`Đã áp quy tắc v${d.applied_version} · chờ v${serverVer}`, 'yellow');
+  }
+
   function childSelector() {
     const c = child();
     const realDevs = server.authenticated ? server.devices : [];
+    const firstDev = realDevs[0];
     const activeDevName = server.authenticated
-      ? (realDevs[0]?.device_id || 'Chưa gán thiết bị trên máy chủ')
+      ? (firstDev?.device_id || 'Chưa ghép thiết bị trên máy chủ')
       : (device()?.name || 'Chưa ghép thiết bị');
     const onlineCount = realDevs.filter(d => d.online).length;
-    return `<div class="children-bar"><div class="child-chips">${state.children.map(ch => `<button class="child-chip ${ch.id === state.selected ? 'active' : ''}" data-action="select-child" data-id="${ch.id}"><span class="avatar">${ch.emoji}</span><span><strong>${esc(ch.name)}</strong> · ${ch.age} tuổi</span></button>`).join('')}<button class="btn text small" data-action="add-child">${icon('plus')} Thêm hồ sơ</button></div><div class="row"><span class="device-chip">${icon('monitor')}${esc(activeDevName)}</span>${server.authenticated ? badge(realDevs.length ? (onlineCount ? `${onlineCount}/${realDevs.length} Trực tuyến` : `${realDevs.length} Ngoại tuyến`) : 'Chưa gán thiết bị', onlineCount ? 'green' : realDevs.length ? 'yellow' : '') : badge(device()?.online ? 'Trực tuyến (mẫu)' : 'Ngoại tuyến (mẫu)', device()?.online ? 'green' : '')}</div></div>`;
+    return `<div class="children-bar"><div class="child-chips">${state.children.map(ch => `<button class="child-chip ${ch.id === state.selected ? 'active' : ''}" data-action="select-child" data-id="${ch.id}"><span class="avatar">${ch.emoji}</span><span><strong>${esc(ch.name)}</strong> · ${ch.age} tuổi</span></button>`).join('')}<button class="btn text small" data-action="add-child">${icon('plus')} Thêm hồ sơ</button></div><div class="row"><span class="device-chip">${icon('monitor')}${esc(activeDevName)}</span>${server.authenticated ? (realDevs.length ? `<span class="badge ${onlineCount ? 'green' : 'yellow'}"><i class="dot ${onlineCount ? 'live' : ''}"></i>${onlineCount ? `${onlineCount}/${realDevs.length} Trực tuyến` : `${realDevs.length} Ngoại tuyến`}</span>${deviceAppliedBadge(firstDev)}` : badge('Chưa ghép thiết bị', '')) : badge(device()?.online ? 'Trực tuyến (mẫu)' : 'Ngoại tuyến (mẫu)', device()?.online ? 'green' : '')}</div></div>`;
   }
 
   function policyStatus() {
     if (server.authenticated) {
-      return `<div class="policy-status">${icon('check')}<span>Quy tắc máy chủ <strong>v${server.policy.policy_version}</strong> · Ngày thường ${server.policy.daily_limit_minutes}p · Cuối tuần ${server.policy.weekend_limit_minutes ?? 120}p · Chặn ${(server.policy.blocked_domains || []).length} miền (<code>GET /policy</code>)</span></div>`;
+      const ver = server.policy.policy_version;
+      const devs = server.devices;
+      let syncNote = 'Chưa có thiết bị ghép đôi';
+      if (devs.length === 1) {
+        const av = devs[0].applied_version;
+        syncNote = (av === null || av === undefined)
+          ? `${esc(devs[0].device_id)} chưa áp quy tắc`
+          : `${esc(devs[0].device_id)} đã áp quy tắc v${av}${av < ver ? ` (chờ đồng bộ v${ver})` : ''}`;
+      } else if (devs.length > 1) {
+        const synced = devs.filter(d => d.applied_version !== null && d.applied_version !== undefined && d.applied_version >= ver).length;
+        syncNote = `${synced}/${devs.length} thiết bị đã áp quy tắc v${ver}`;
+      }
+      return `<div class="policy-status">${icon('check')}<span>Quy tắc máy chủ <strong>v${ver}</strong> · ${syncNote} · Ngày thường ${server.policy.daily_limit_minutes}p · Cuối tuần ${server.policy.weekend_limit_minutes ?? 120}p · Chặn ${(server.policy.blocked_domains || []).length} miền</span></div>`;
     }
     const d = device();
     return d ? `<div class="policy-status">${d.applied !== d.version ? '<span class="status-spin"></span>' : icon('check')}<span>Quy tắc mẫu v${d.version} · Chưa nối máy chủ</span></div>` : '<p class="note">Thêm thiết bị để xem trạng thái đồng bộ.</p>';
@@ -449,7 +476,7 @@
   function profiles() {
     const c = child();
     const realList = server.devices;
-    return intro('Hồ sơ & thiết bị của con.', 'Gán thiết bị thật trên máy chủ (POST /devices), gửi nhịp tim (POST /heartbeat) và thu hồi thiết bị (DELETE /devices).', `<button class="btn" data-action="add-child">${icon('plus')} Thêm hồ sơ (mẫu)</button>`) + childSelector() + `<div class="two-col"><section class="panel"><div class="profile-head"><span class="avatar">${c.emoji}</span><div><h2>${esc(c.name)}</h2><p class="muted">${c.age} tuổi · Hồ sơ minh họa</p></div></div><form id="profile-form"><div class="form-grid"><div class="field"><label for="child-name">Tên của con</label><input id="child-name" name="name" value="${esc(c.name)}" maxlength="30" required></div><div class="field"><label for="child-age">Độ tuổi</label><input id="child-age" name="age" type="number" min="1" max="17" value="${c.age}" required></div></div><p class="note section-space">Hiện tại máy chủ áp dụng chung một chính sách theo tài khoản phụ huynh.</p><div class="section-space"><button class="btn" type="submit">Lưu hồ sơ cục bộ</button></div></form><div class="divider"></div><div class="privacy-row">${icon('heart')}<div><strong>Cùng con hiểu quy tắc</strong><p class="note">Giải thích và ghi nhận việc con đã được thông báo.</p><button class="btn text small" data-action="informed">${c.informed ? 'Đã ghi nhận việc giải thích' : 'Ghi nhận đã giải thích cho con'}</button></div></div></section><section class="panel"><div class="between"><h2>Thiết bị trên máy chủ</h2><button class="btn soft small" data-action="pair">${icon('plus')} Xem mã ghép Tuần 3</button></div><form id="bind-device-form" class="row section-space" novalidate><input id="bind-device-id" name="device_id" placeholder="Mã thiết bị, vd: may-cua-an" required><button class="btn small" type="submit">Gán thiết bị</button></form><div class="error" id="bind-device-error" role="alert"></div>${server.authenticated ? (realList.length ? realList.map(d => `<article class="device-card"><div class="between"><div class="row"><span class="tile-icon">${icon('monitor')}</span><div><h3>${esc(d.device_id)}</h3><p class="note">${d.last_seen ? 'Nhịp tim cuối: ' + fmtTime(new Date(d.last_seen * 1000).toISOString()) : 'Chưa nhận nhịp tim nào'}</p></div></div>${badge(d.online ? 'Trực tuyến (Online)' : 'Ngoại tuyến (Offline)', d.online ? 'green' : 'yellow')}</div><div class="device-status">${badge('Quy tắc máy chủ v' + server.policy.policy_version)}</div><div class="between section-space"><button class="btn soft small" type="button" data-action="send-heartbeat" data-id="${esc(d.device_id)}">${icon('wifi')} Gửi nhịp tim (POST /heartbeat)</button><button class="btn danger small" type="button" data-action="revoke-real-device" data-id="${esc(d.device_id)}">Thu hồi</button></div></article>`).join('') : '<p class="empty">Chưa có thiết bị nào được gán cho tài khoản của bạn.</p>') : '<p class="empty">Hãy đăng nhập để gán và xem thiết bị thật từ máy chủ.</p>'}</section></div>`;
+    return intro('Hồ sơ & thiết bị của con.', 'Kết nối máy của con bằng mã ghép 8 ký tự (POST /pairing-codes) và theo dõi trạng thái online, phiên bản quy tắc đã áp.', `<button class="btn" data-action="pair">${icon('plus')} Kết nối máy</button>`) + childSelector() + `<div class="two-col"><section class="panel"><div class="profile-head"><span class="avatar">${c.emoji}</span><div><h2>${esc(c.name)}</h2><p class="muted">${c.age} tuổi · Hồ sơ minh họa</p></div></div><form id="profile-form"><div class="form-grid"><div class="field"><label for="child-name">Tên của con</label><input id="child-name" name="name" value="${esc(c.name)}" maxlength="30" required></div><div class="field"><label for="child-age">Độ tuổi</label><input id="child-age" name="age" type="number" min="1" max="17" value="${c.age}" required></div></div><p class="note section-space">Hiện tại máy chủ áp dụng chung một chính sách theo tài khoản phụ huynh.</p><div class="section-space"><button class="btn" type="submit">Lưu hồ sơ cục bộ</button></div></form><div class="divider"></div><div class="privacy-row">${icon('heart')}<div><strong>Cùng con hiểu quy tắc</strong><p class="note">Giải thích và ghi nhận việc con đã được thông báo.</p><button class="btn text small" data-action="informed">${c.informed ? 'Đã ghi nhận việc giải thích' : 'Ghi nhận đã giải thích cho con'}</button></div></div></section><section class="panel"><div class="between wrap"><h2>Thiết bị trên máy chủ</h2><button class="btn small" data-action="pair">${icon('plus')} Kết nối máy</button></div><p class="note section-space">Bấm <strong>Kết nối máy</strong> để lấy mã 8 ký tự thật từ máy chủ nhập vào Agent của con (hạn 10 phút, dùng 1 lần).</p>${server.authenticated ? (realList.length ? realList.map(d => `<article class="device-card"><div class="between wrap"><div class="row"><span class="tile-icon">${icon('monitor')}</span><div><h3>${esc(d.device_id)}</h3><p class="note">${d.last_seen ? 'Nhịp tim cuối: ' + fmtTime(new Date(d.last_seen * 1000).toISOString()) : 'Chưa nhận nhịp tim từ Agent'}</p></div></div><span class="badge ${d.online ? 'green' : 'yellow'}"><i class="dot ${d.online ? 'live' : ''}"></i>${d.online ? 'Trực tuyến' : 'Ngoại tuyến'}</span></div><div class="device-status">${deviceAppliedBadge(d)}${badge('Máy chủ v' + server.policy.policy_version)}</div><div class="between section-space"><span class="note">Agent tự gửi nhịp tim mỗi 60 giây</span><button class="btn danger small" type="button" data-action="revoke-real-device" data-id="${esc(d.device_id)}">Thu hồi</button></div></article>`).join('') : '<p class="empty">Chưa có thiết bị nào. Bấm <strong>Kết nối máy</strong> để lấy mã ghép đôi 8 ký tự.</p>') : '<p class="empty">Hãy đăng nhập để kết nối và xem thiết bị thật từ máy chủ.</p>'}<details class="section-space"><summary class="note" style="cursor:pointer">Gán thủ công bằng device_id (chỉ dùng khi thử nhanh)</summary><form id="bind-device-form" class="row section-space" novalidate><input id="bind-device-id" name="device_id" placeholder="Mã thiết bị, vd: may-cua-an" required><button class="btn secondary small" type="submit">Gán thủ công</button></form><div class="error" id="bind-device-error" role="alert"></div></details></section></div>`;
   }
 
   function schedulePage() {
@@ -636,16 +663,28 @@
     openModal('Một bạn nhỏ mới của gia đình', `<form id="add-child-form"><div class="field"><label for="new-name">Tên của con</label><input id="new-name" name="name" maxlength="30" required></div><div class="field"><label for="new-age">Tuổi</label><input id="new-age" type="number" name="age" value="8" min="1" max="17" required></div><div class="modal-actions"><button type="button" class="btn secondary" data-action="close-modal">Để sau</button><button type="submit" class="btn">Thêm hồ sơ</button></div></form>`);
   }
 
-  function pairingModal() {
-    const c = child();
-    pairing = { code: Array.from({ length: 8 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join(''), expires: Date.now() + 600000, child: c.id };
-    openModal('Xem trước mã ghép 8 ký tự (Tuần 3)', `<p class="note">Tuần 3 Trình sẽ mở endpoint <code>/enroll</code> cho mã ghép 8 ký tự hạn 10 phút. Hiện tại dùng khung “Gán thiết bị” (<code>POST /devices</code>) ở trang Hồ sơ &amp; thiết bị.</p><div class="token-code">${pairing.code}</div><p class="note" style="text-align:center">Mã còn hiệu lực <strong id="pair-countdown">10:00</strong></p><div class="modal-actions"><button type="button" class="btn" data-action="close-modal">Đã hiểu</button></div>`);
-    pairingTimer = setInterval(() => {
-      const s = Math.max(0, Math.ceil((pairing.expires - Date.now()) / 1000));
-      const el = $('#pair-countdown');
-      if (el) el.textContent = s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}` : 'Đã hết hạn';
-      if (!s) clearInterval(pairingTimer);
-    }, 1000);
+  async function pairingModal() {
+    if (!server.authenticated) {
+      openModal('Kết nối máy của con', `<p class="note">Bạn cần đăng nhập tài khoản phụ huynh để tạo mã ghép đôi thật từ máy chủ (<code>POST /pairing-codes</code>).</p><div class="modal-actions"><button type="button" class="btn secondary" data-action="close-modal">Đóng</button><a href="#login" class="btn">Đăng nhập ngay ${icon('arrow')}</a></div>`);
+      return;
+    }
+    openModal('Kết nối máy của con', `<p class="note">Đang tạo mã ghép đôi 8 ký tự từ máy chủ (<code>POST /pairing-codes</code>)…</p>`);
+    try {
+      const res = await api('/pairing-codes', { method: 'POST' });
+      const ttlSec = Number(res.expires_in_sec) || 600;
+      const fmtCountdown = (sec) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
+      pairing = { code: res.code, expires: Date.now() + ttlSec * 1000 };
+      openModal('Kết nối máy của con', `<p class="note">Nhập mã này vào Agent trên máy tính của con (gọi <code>POST /enroll</code>). Mã chỉ dùng được <strong>1 lần</strong>.</p><div class="token-code">${esc(pairing.code)}</div><p class="note" style="text-align:center">Mã còn hiệu lực <strong id="pair-countdown">${fmtCountdown(ttlSec)}</strong></p><div class="modal-actions"><button type="button" class="btn secondary small" data-action="copy-pair-code">Sao chép mã</button><button type="button" class="btn secondary small" data-action="pair">Tạo mã mới</button><button type="button" class="btn small" data-action="pair-done">Đã ghép xong · Làm mới</button></div>`);
+      pairingTimer = setInterval(() => {
+        const s = Math.max(0, Math.ceil((pairing.expires - Date.now()) / 1000));
+        const el = $('#pair-countdown');
+        if (el) el.textContent = s ? fmtCountdown(s) : 'Đã hết hạn';
+        if (!s) clearInterval(pairingTimer);
+      }, 1000);
+      api('/audit').then(rows => { server.audit = rows; }).catch(() => {});
+    } catch (err) {
+      openModal('Kết nối máy của con', `<p class="note">Không tạo được mã ghép đôi từ máy chủ.</p><div class="error" id="pair-error" role="alert">${esc(err.message)}</div><div class="modal-actions"><button type="button" class="btn secondary" data-action="close-modal">Đóng</button><button type="button" class="btn" data-action="pair">Thử lại</button></div>`);
+    }
   }
 
   function domainModal(index = null) {
@@ -793,18 +832,19 @@
     approve: el => { const r = state.requests.find(r => r.id === el.dataset.id && r.child === child().id); if (!r || r.status !== 'pending') return; r.status = 'approved'; child().bonus += r.minutes; save(); render(); toast('Đã duyệt trong chế độ mẫu.'); },
     reject: el => { const r = state.requests.find(r => r.id === el.dataset.id && r.child === child().id); if (!r || r.status !== 'pending') return; r.status = 'rejected'; save(); render(); toast('Đã phản hồi trong chế độ mẫu.'); },
     command: el => { toast(`Lệnh "${el.dataset.command}" cần /commands + WebSocket ở Tuần 3 của Trình.`); },
-    'send-heartbeat': async el => {
-      const devId = el.dataset.id;
+    'copy-pair-code': async () => {
+      if (!pairing?.code) return;
       try {
-        await api('/heartbeat', {
-          method: 'POST',
-          body: JSON.stringify({ device_id: devId, agent_version: '1.0.0-web-test' }),
-        });
-        await syncFromServer(true);
-        toast(`Đã gửi nhịp tim cho "${devId}" · Trạng thái chuyển sang Trực tuyến!`);
-      } catch (err) {
-        toast(err.message);
+        await navigator.clipboard.writeText(pairing.code);
+        toast(`Đã sao chép mã ${pairing.code}`);
+      } catch {
+        toast(`Mã ghép đôi: ${pairing.code}`);
       }
+    },
+    'pair-done': async () => {
+      closeModal();
+      await syncFromServer(true);
+      toast('Đã cập nhật danh sách thiết bị từ máy chủ.');
     },
     'revoke-real-device': el => {
       const devId = el.dataset.id;
