@@ -46,7 +46,7 @@ import win32serviceutil  # noqa: E402
 import win32ts  # noqa: E402
 
 from app_monitor import AppMonitor  # noqa: E402
-from dns_proxy import DnsProxy, build_rules  # noqa: E402
+from dns_proxy import DnsProxy, build_rules, second_level  # noqa: E402
 from local_cache import LocalCache  # noqa: E402
 from offline_handler import SERVER_ERRORS, NotPairedError, OfflineHandler  # noqa: E402
 from quota_manager import QuotaManager, in_schedule  # noqa: E402
@@ -59,6 +59,8 @@ NOTICE_REPEAT = 60      # cùng 1 miền bị chặn chỉ báo lại sau 60 gi�
 APP_SCAN_SEC = 2        # quét tiến trình mỗi 2 giây
 PRUNE_SEC = 3600        # mỗi giờ xóa dữ liệu cũ 1 lần
 KEEP_DAYS = 90          # đề F3: lưu hoạt động 90 ngày rồi tự xóa
+QUERY_REPEAT = 600      # 1 trang web hỏi DNS hàng chục lần -> mỗi tên miền chỉ ghi domain_query 1 lần / 10 phút
+REQUEST_REPEAT = 300    # trẻ bấm "Xin thêm giờ" liên tục -> chỉ gửi 1 yêu cầu / 5 phút
 
 
 def canonical_json(policy):
@@ -153,6 +155,8 @@ class Agent:
         self._last_notice_by_rule = {}
         self.ui_seen = None   # lần cuối Tray UI hỏi trạng thái (monotonic)
         self.ui_idle = 0.0    # số giây trẻ không chạm chuột/phím (Tray UI báo)
+        self._last_query = {}      # tên miền cấp hai -> lần cuối ghi domain_query (monotonic)
+        self._last_request = None  # lần cuối trẻ xin thêm giờ (monotonic)
         self._api = None
 
     # ---------- tiện ích ----------
@@ -183,10 +187,39 @@ class Agent:
         self.notify(f"Trang {domain} bị chặn (nhóm: {label}).")
         self.add_event("blocked_domain", rule)  # subject = tên miền trong luật, không phải URL
 
+    def log_domain_queries(self, rows, now=None):
+        """Ghi sự kiện domain_query (cho báo cáo top 10 tên miền) từ các truy vấn DNS vừa qua proxy.
+
+        rows = [(ts, domain, qtype, action)]. subject = tên miền cấp hai, vd "youtube.com".
+        """
+        now = time.monotonic() if now is None else now
+        for _, domain, _, action in rows:
+            # Miền bị chặn đã có sự kiện blocked_domain; bỏ tên nội bộ (không có dấu chấm) và tra ngược IP
+            if action == "block" or "." not in domain or domain.endswith(".arpa"):
+                continue
+            site = second_level(domain)
+            if now - self._last_query.get(site, -QUERY_REPEAT) >= QUERY_REPEAT:
+                self._last_query[site] = now
+                self.add_event("domain_query", site)
+
+    def request_time(self):
+        """Trẻ bấm "Xin thêm giờ" ở Tray UI -> sự kiện unlock_request, bố mẹ thấy trên web."""
+        now = time.monotonic()
+        if self._last_request is not None and now - self._last_request < REQUEST_REPEAT:
+            return "Con vừa xin rồi, đợi bố mẹ trả lời nhé."
+        self._last_request = now
+        self.add_event("unlock_request", "Xin thêm 15 phút")
+        return "Đã gửi lời xin thêm giờ cho bố mẹ (tới nơi trong khoảng 1 phút)."
+
     # ---------- giám sát ứng dụng ----------
     def scan_apps(self):
-        """Đóng ứng dụng bị chặn và giải thích cho trẻ vì sao."""
-        for app in self.apps.scan(self.policy):
+        """Đóng ứng dụng bị chặn và giải thích cho trẻ vì sao; ghi lại app mở/tắt cho báo cáo."""
+        closed, started, stopped = self.apps.scan(self.policy)
+        for name in started:
+            self.add_event("app_start", name)
+        for name, seconds in stopped:
+            self.add_event("app_stop", name, seconds)  # duration_sec = tổng số giây của lần chạy đó
+        for app in closed:
             reason = "ứng dụng bố mẹ chưa cho phép dùng"
             if app["renamed"]:
                 reason += f" (file đã đổi tên thành {app['name']} nhưng vẫn nhận ra nhờ mã SHA-256)"
@@ -326,7 +359,9 @@ class Agent:
             while not self.stop_event.wait(1):  # mỗi giây: đếm giờ + ghi log DNS theo lô
                 try:
                     self.tick()
-                    self.cache.add_dns_log(self.dns.drain_queries())
+                    queries = self.dns.drain_queries()
+                    self.cache.add_dns_log(queries)
+                    self.log_domain_queries(queries)
                 except Exception:
                     log.exception("Lỗi không mong đợi khi đếm giờ / ghi log DNS")
         finally:
@@ -348,14 +383,19 @@ class LocalApiHandler(BaseHTTPRequestHandler):
     Request : GET /status?idle=12   (idle = số giây trẻ không chạm chuột/phím)
               Header X-Agent-Token: <nội dung file local_token>
     Response: 200 + JSON trạng thái (giờ còn lại, đang khóa?, miền vừa bị chặn...)
+    Request : POST /unlock-request   (trẻ bấm "Xin thêm giờ")
+    Response: 200 + JSON {"message": "..."} để Tray UI hiện cho trẻ
     Token giúp chặn trang web lạ: JavaScript trên web có thể gọi tới 127.0.0.1
     nhưng không đọc được file local_token nên không có token đúng.
     """
 
+    def token_ok(self):
+        return hmac.compare_digest(self.headers.get("X-Agent-Token", "").encode(), self.server.agent.token.encode())
+
     def do_GET(self):
         agent = self.server.agent
         url = urlsplit(self.path)
-        if not hmac.compare_digest(self.headers.get("X-Agent-Token", "").encode(), agent.token.encode()):
+        if not self.token_ok():
             return self.send_error(403)
         if url.path != "/status":
             return self.send_error(404)
@@ -364,7 +404,17 @@ class LocalApiHandler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send_error(400)
         agent.ui_seen = time.monotonic()
-        body = json.dumps(agent.status(), ensure_ascii=False).encode("utf-8")
+        self.send_json(agent.status())
+
+    def do_POST(self):
+        if not self.token_ok():
+            return self.send_error(403)
+        if self.path != "/unlock-request":
+            return self.send_error(404)
+        self.send_json({"message": self.server.agent.request_time()})
+
+    def send_json(self, data):
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

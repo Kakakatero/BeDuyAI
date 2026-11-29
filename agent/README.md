@@ -112,12 +112,17 @@ Thử chặn app đã đổi tên (câu hỏi vấn đáp "đổi notepad.exe th
 4. Trong ~2 giây tiến trình bị đóng, Tray UI báo "đã đổi tên thành game.exe nhưng vẫn nhận ra nhờ mã SHA-256".
    `ping.exe` gốc trong `C:\Windows` vẫn chạy bình thường (agent không đụng tới thư mục Windows).
 
-Kiểm thử tự động phần gửi sự kiện (không cần server, cần `pip install pytest`):
+Kiểm thử tự động (không cần server, không cần quyền admin, cần `pip install pytest`):
 
 ```bash
 cd agent
-python -m pytest test_offline_handler.py -v
+python -m pytest -v
 ```
+
+- `test_rules.py` (19 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn, idle, máy ngủ, lùi đồng hồ, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
+- `test_offline_handler.py` (4 test): gửi sự kiện theo lô, 1 sự kiện sai (422) không làm kẹt hàng đợi, mất mạng vẫn giữ hàng đợi.
+
+Trẻ xin thêm giờ: chuột phải biểu tượng khay → **Xin thêm giờ**. Agent ghi sự kiện `unlock_request` (mỗi 5 phút tối đa 1 lần), heartbeat kế tiếp gửi lên, bố mẹ thấy ở trang Yêu cầu trên web.
 
 ## 4. Cho Windows dùng DNS proxy
 
@@ -199,7 +204,7 @@ Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đư
 3. **Lưu token ở đâu:** bảng `kv` trong `agent_cache.db` (khóa `device_tokens`), đúng như Trình đề xuất. Mỗi lần refresh agent lưu **cả hai** token mới.
 4. **`child_id` = `null`:** chấp nhận tới khi server có tính năng gắn bé với thiết bị.
 5. **Lệnh khẩn dưới 5 giây:** có cần. Agent đã có WebSocket (`websocket_client.py`), dùng đúng gói lệnh và `check_command` mô tả ở dưới; chỉ chờ server có `/ws/agent`.
-6. **`policy_id`** = `policy_version` dạng chuỗi; `duration_sec` của app: `app_stop` mang tổng số giây của lần chạy đó (agent chưa gửi `app_start`/`app_stop`).
+6. **`policy_id`** = `policy_version` dạng chuỗi; `duration_sec` của app: `app_stop` mang tổng số giây của lần chạy đó.
 
 ### Luồng token
 
@@ -293,8 +298,9 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 
 ## 8. Giới hạn hiện tại (Phase 3)
 
-- Chưa có event `app_start`/`app_stop`/`domain_query` cho báo cáo top 10 (log DNS mới nằm trong SQLite của máy).
-- Chưa có nút "Xin thêm giờ" (`unlock_request`) trong popup (bố mẹ vẫn cộng giờ được bằng lệnh `add_time`).
+- `app_start`/`app_stop` tính mọi app ngoài `C:\Windows` trong phiên của trẻ, kể cả app chạy nền (driver, cập nhật...). Lúc agent vừa khởi động, mọi app đang mở đều sinh `app_start` (máy thử: 36 app). Tắt agent thì app đang mở không có `app_stop`.
+- `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
+- Xin thêm giờ chỉ là lời nhắn: bố mẹ duyệt trên web chưa cộng giờ thật trên máy trẻ vì server chưa có WebSocket.
 - Lệnh khẩn có hiệu lực trong ~1 giây (đo được: `lock_now` tới trạng thái `locked` 0,6-1,0 giây); màn hình khóa thêm tối đa 2 giây vì Tray UI hỏi trạng thái 2 giây/lần.
 - Event lên server chậm tối đa 1 chu kỳ heartbeat (60 giây).
 - Rút dây mạng đột ngột: agent cần tới ~60 giây (ping sau 30 giây im lặng + chờ pong 30 giây) mới biết WebSocket đã chết.

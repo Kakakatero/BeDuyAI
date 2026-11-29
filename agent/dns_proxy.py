@@ -137,6 +137,22 @@ def build_response(packet, question_end, records=(), rcode=0):
     return header + packet[12:question_end] + b"".join(records)
 
 
+# Đuôi 2 phần như .com.vn, .edu.vn, .co.uk: tên miền cấp hai nằm ở 3 nhãn cuối
+TWO_PART_SUFFIXES = {"com", "net", "org", "edu", "gov", "co", "ac"}
+
+
+def second_level(domain):
+    """Rút gọn về tên miền cấp hai (đề yêu cầu subject của sự kiện không phải tên đầy đủ / URL).
+
+    www.youtube.com -> youtube.com, m.vnexpress.net -> vnexpress.net, thi.edu.vn -> thi.edu.vn
+    shortcut: chỉ biết vài đuôi 2 phần phổ biến, không dùng danh sách Public Suffix đầy đủ;
+    cần chính xác hơn thì thay bằng thư viện publicsuffix2.
+    """
+    parts = domain.rstrip(".").lower().split(".")
+    n = 3 if len(parts) >= 3 and len(parts[-1]) == 2 and parts[-2] in TWO_PART_SUFFIXES else 2
+    return ".".join(parts[-n:])
+
+
 # ---------- luật chặn ----------
 def match_domain(domain, rules):
     """Tìm luật khớp với domain hoặc một miền cha của nó (xử lý cả miền con).

@@ -3,7 +3,7 @@
 Liên quan OSI: Tray UI hỏi trạng thái từ Agent Service bằng HTTP GET (tầng 7),
 đi qua TCP (tầng 4) tới địa chỉ 127.0.0.1 (tầng 3).
 127.0.0.1 = địa chỉ loopback, gói tin không ra khỏi máy (không qua card mạng, router).
-Giao thức: HTTP tới http://127.0.0.1:<local_api_port>/status, kèm token cục bộ.
+Giao thức: HTTP tới http://127.0.0.1:<local_api_port>/status (GET) và /unlock-request (POST), kèm token cục bộ.
 Chức năng:
   - Chạy trong phiên đăng nhập của trẻ với quyền user thường, luôn hiện biểu tượng (không chạy ẩn).
   - Đổi màu biểu tượng theo trạng thái, hiện thông báo nhắc giờ / trang bị chặn.
@@ -32,7 +32,8 @@ from PIL import Image, ImageDraw
 AGENT_DIR = Path(__file__).resolve().parent
 CONFIG = json.loads((AGENT_DIR / "config.json").read_text("utf-8"))
 DATA_DIR = Path(os.environ.get("BEDUYAI_DATA_DIR", CONFIG["data_dir"]))
-STATUS_URL = f"http://127.0.0.1:{CONFIG['local_api_port']}/status"
+API_URL = f"http://127.0.0.1:{CONFIG['local_api_port']}"
+STATUS_URL = API_URL + "/status"
 POLL_SEC = 2
 
 # Không đi qua proxy của trình duyệt: 127.0.0.1 là chính máy này
@@ -75,6 +76,22 @@ def fetch_status():
             return json.load(response)
     except (OSError, ValueError):
         return None
+
+
+def send_time_request():
+    """Trẻ bấm "Xin thêm giờ". Trả về câu trả lời để hiện cho trẻ.
+
+    Request : POST /unlock-request, header X-Agent-Token (cùng đường loopback như /status)
+    Service ghi sự kiện unlock_request, heartbeat kế tiếp gửi lên server -> bố mẹ thấy trên web.
+    """
+    try:
+        token = (DATA_DIR / "local_token").read_text("utf-8").strip()
+        request = urllib.request.Request(API_URL + "/unlock-request", data=b"", method="POST",
+                                         headers={"X-Agent-Token": token})
+        with OPENER.open(request, timeout=3) as response:
+            return json.load(response)["message"]
+    except (OSError, ValueError, KeyError):
+        return "Không gửi được: BeDuyAI đang không chạy."
 
 
 def format_duration(seconds):
@@ -142,7 +159,8 @@ class TrayApp:
                                             resizable=False, hidden=True)
         self.window.events.closing += self.on_closing
         self.icon = pystray.Icon("BeDuyAI", make_icon(COLORS[None]), "BeDuyAI", menu=pystray.Menu(
-            pystray.MenuItem("Xem chi tiết", self.show_popup, default=True)))
+            pystray.MenuItem("Xem chi tiết", self.show_popup, default=True),
+            pystray.MenuItem("Xin thêm giờ", self.ask_for_time)))
 
     def on_closing(self):
         # Bấm X chỉ ẩn popup; Tray UI vẫn chạy để biểu tượng công khai luôn hiện
@@ -152,6 +170,9 @@ class TrayApp:
     def show_popup(self):
         self.window.load_html(render_popup(self.status))
         self.window.show()
+
+    def ask_for_time(self):
+        self.icon.notify(send_time_request(), "BeDuyAI")
 
     def poll_forever(self, icon):
         try:
