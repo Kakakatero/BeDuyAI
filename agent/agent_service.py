@@ -230,10 +230,8 @@ class Agent:
           -> Ethernet/Wi-Fi (tầng 2, 1) -> switch/router trong LAN.
         Heartbeat thành công = có mạng -> gửi luôn các sự kiện đang xếp hàng (POST /agent/events).
         """
-        path = (f"/agent/policy?device_id={quote(self.config['device_id'])}"
-                f"&applied_version={self.policy.get('policy_version', 0)}")
         try:
-            body = self.link.call("GET", path)
+            body = self.fetch_policy()
         except SERVER_ERRORS as e:
             # có kết nối TCP nhưng server báo lỗi (vd 401). Chưa ghép đôi thì offline_handler đã báo rồi.
             if self.link.online and not isinstance(e, NotPairedError):
@@ -246,10 +244,22 @@ class Agent:
         else:
             if new_policy:
                 self.apply_policy(new_policy)
+                # Lần GET vừa rồi còn báo applied_version cũ -> hỏi lại ngay để server (và web
+                # bố mẹ) biết đã áp bản mới, không phải chờ 60 giây tới heartbeat sau
+                try:
+                    self.fetch_policy()
+                except SERVER_ERRORS:
+                    pass  # lỗi thì heartbeat sau sẽ báo
         try:
             self.link.flush_events()
         except SERVER_ERRORS as e:
             log.warning("Gửi sự kiện lỗi: %s -> vẫn giữ trong hàng đợi, lần sau gửi lại", e)
+
+    def fetch_policy(self):
+        """GET /agent/policy, kèm applied_version = phiên bản agent ĐANG áp dụng."""
+        path = (f"/agent/policy?device_id={quote(self.config['device_id'])}"
+                f"&applied_version={self.policy.get('policy_version', 0)}")
+        return self.link.call("GET", path)
 
     def apply_policy(self, policy):
         self.policy = policy
