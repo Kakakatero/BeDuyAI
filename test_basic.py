@@ -742,3 +742,74 @@ def test_remove_device_closes_websocket_and_kills_tokens():
             "SELECT COUNT(*) AS n FROM device_tokens WHERE device_id = ?", ("rm-dev1",)
         ).fetchone()["n"]
     assert n == 0
+
+# ---------- Báo cáo ----------
+import secrets
+
+
+def ev(device_id, type, subject, dur=0, ago_sec=0):
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO events (event_hash, ts, device_id, child_id, type, subject, duration_sec, policy_id) "
+            "VALUES (?, ?, ?, NULL, ?, ?, ?, '1')",
+            (secrets.token_hex(8), iso(time.time() - ago_sec), device_id, type, subject, dur),
+        )
+
+
+def test_report_summary_numbers():
+    parent, _ = enroll_with_parent("rp1@test.com", "rp-dev1")
+    ev("rp-dev1", "app_stop", "game.exe", 600)
+    ev("rp-dev1", "app_stop", "game.exe", 300)
+    ev("rp-dev1", "app_stop", "notepad.exe", 120)
+    ev("rp-dev1", "app_stop", "game.exe", 9999, ago_sec=10 * 86400)  # ngoài 7 ngày
+    for _ in range(3):
+        ev("rp-dev1", "domain_query", "example.com")
+    ev("rp-dev1", "domain_query", "vidu.vn")
+    ev("rp-dev1", "blocked_domain", "trochoi.test")
+    ev("rp-dev1", "blocked_domain", "trochoi.test")
+    ev("rp-dev1", "blocked_app", "game2.exe")
+    ev("rp-dev1", "unlock_request", "xin them 15 phut")
+
+    r = parent.get("/reports/summary", params={"days": 7})
+    assert r.status_code == 200
+    body = r.json()
+    assert len(body["days"]) == 7
+    assert body["days"][-1]["minutes"] == 17.0          # (600 + 300 + 120) / 60
+    assert sum(d["minutes"] for d in body["days"]) == 17.0
+    assert sum(w["minutes"] for w in body["weeks"]) == 17.0
+    assert body["top_apps"][0] == {"subject": "game.exe", "minutes": 15.0}
+    assert body["top_apps"][1]["subject"] == "notepad.exe"
+    assert body["top_domains"][0] == {"subject": "example.com", "count": 3}
+    assert body["blocked"] == {"apps": 1, "domains": 2, "total": 3}
+    assert [x["subject"] for x in body["requests"]] == ["xin them 15 phut"]
+
+
+def test_report_only_own_devices():
+    enroll_with_parent("rp2a@test.com", "rp-dev2a")
+    parent_b, _ = enroll_with_parent("rp2b@test.com", "rp-dev2b")
+    ev("rp-dev2a", "app_stop", "bimat.exe", 600)
+    body = parent_b.get("/reports/summary").json()
+    assert all(a["subject"] != "bimat.exe" for a in body["top_apps"])
+    assert parent_b.get("/reports/summary", params={"device_id": "rp-dev2a"}).status_code == 404
+    assert TestClient(app).get("/reports/summary").status_code == 401
+
+
+def test_report_days_must_be_1_to_90():
+    parent, _ = enroll_with_parent("rp3@test.com", "rp-dev3")
+    assert parent.get("/reports/summary", params={"days": 0}).status_code == 422
+    assert parent.get("/reports/summary", params={"days": 91}).status_code == 422
+    assert parent.get("/reports/summary", params={"days": 90}).status_code == 200
+
+
+def test_report_csv_export():
+    parent, _ = enroll_with_parent("rp4@test.com", "rp-dev4")
+    ev("rp-dev4", "app_stop", "game.exe", 600)
+    ev("rp-dev4", "app_stop", "=HYPERLINK(\"http://x\")", 60)  # tên ứng dụng cố tình chứa công thức
+    r = parent.get("/reports/export.csv", params={"days": 7})
+    assert r.status_code == 200
+    assert r.headers["content-type"].startswith("text/csv")
+    assert "attachment" in r.headers["content-disposition"]
+    text = r.text
+    assert "ts,device_id,child_id,type,subject,duration_sec,policy_id" in text
+    assert "game.exe" in text
+    assert "'=HYPERLINK" in text      # đã vô hiệu hóa công thức

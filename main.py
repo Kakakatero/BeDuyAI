@@ -1120,3 +1120,128 @@ async def start_purge_loop():
     asyncio.create_task(purge_loop())  # chạy ngay khi bật server, rồi mỗi 6 tiếng
 
 ### Hạn lưu trữ 90 ngày - End
+
+### Báo cáo cho bố mẹ
+
+import csv
+import io
+from datetime import datetime, timedelta, timezone as dt_timezone
+from fastapi import Query
+
+REPORT_TZ = dt_timezone(timedelta(hours=7))  # giờ Việt Nam
+TZ_SHIFT = "+7 hours"                         # cùng độ lệch, viết theo kiểu SQLite
+
+
+def report_scope(conn, user_id, device_id):
+    """Điều kiện SQL: chỉ máy của bố mẹ này (hoặc đúng một máy của họ)."""
+    if device_id is None:
+        return "device_id IN (SELECT device_id FROM devices WHERE owner_id = ?)", (user_id,)
+    owned = conn.execute(
+        "SELECT 1 FROM devices WHERE device_id = ? AND owner_id = ?", (device_id, user_id)
+    ).fetchone()
+    if owned is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
+    return "device_id = ?", (device_id,)
+
+
+def report_days(days):
+    """Danh sách ngày (giờ VN), cũ nhất trước, kết thúc là hôm nay."""
+    today = datetime.now(REPORT_TZ).date()
+    return [(today - timedelta(days=i)).isoformat() for i in range(days - 1, -1, -1)]
+
+
+def minutes(sec):
+    return round((sec or 0) / 60, 1)
+
+
+@app.get("/reports/summary")
+def report_summary(request: Request, days: int = Query(7, ge=1, le=90),
+                   device_id: str | None = None):
+    user = current_user(request)
+    day_list = report_days(days)
+    with db() as conn:
+        scope, args = report_scope(conn, user["id"], device_id)
+        where = f"{scope} AND date(ts, '{TZ_SHIFT}') >= ?"
+        a = (*args, day_list[0])
+
+        per_day = {
+            r["day"]: r["sec"]
+            for r in conn.execute(
+                f"SELECT date(ts, '{TZ_SHIFT}') AS day, SUM(duration_sec) AS sec "
+                f"FROM events WHERE {where} AND type = 'app_stop' GROUP BY day", a)
+        }
+        per_week = conn.execute(
+            f"SELECT strftime('%Y-W%W', ts, '{TZ_SHIFT}') AS week, SUM(duration_sec) AS sec "
+            f"FROM events WHERE {where} AND type = 'app_stop' GROUP BY week ORDER BY week", a
+        ).fetchall()
+        top_apps = conn.execute(
+            f"SELECT subject, SUM(duration_sec) AS sec FROM events "
+            f"WHERE {where} AND type = 'app_stop' "
+            f"GROUP BY subject ORDER BY sec DESC, subject LIMIT 10", a
+        ).fetchall()
+        top_domains = conn.execute(
+            f"SELECT subject, COUNT(*) AS n FROM events "
+            f"WHERE {where} AND type = 'domain_query' "
+            f"GROUP BY subject ORDER BY n DESC, subject LIMIT 10", a
+        ).fetchall()
+        blocked = {
+            r["type"]: r["n"]
+            for r in conn.execute(
+                f"SELECT type, COUNT(*) AS n FROM events "
+                f"WHERE {where} AND type IN ('blocked_app', 'blocked_domain') GROUP BY type", a)
+        }
+        requests_ = conn.execute(
+            f"SELECT ts, device_id, subject FROM events "
+            f"WHERE {where} AND type = 'unlock_request' ORDER BY ts DESC LIMIT 50", a
+        ).fetchall()
+
+    return {
+        "days": [{"date": d, "minutes": minutes(per_day.get(d))} for d in day_list],
+        "weeks": [{"week": r["week"], "minutes": minutes(r["sec"])} for r in per_week],
+        "top_apps": [{"subject": r["subject"], "minutes": minutes(r["sec"])} for r in top_apps],
+        "top_domains": [{"subject": r["subject"], "count": r["n"]} for r in top_domains],
+        "blocked": {
+            "apps": blocked.get("blocked_app", 0),
+            "domains": blocked.get("blocked_domain", 0),
+            "total": sum(blocked.values()),
+        },
+        "requests": [dict(r) for r in requests_],
+    }
+
+
+def csv_safe(value):
+    """Chặn chèn công thức vào Excel: ô bắt đầu bằng = + - @ thì thêm dấu ' phía trước."""
+    if isinstance(value, str) and value[:1] in ("=", "+", "-", "@"):
+        return "'" + value
+    return value
+
+
+@app.get("/reports/export.csv")
+def report_csv(request: Request, days: int = Query(7, ge=1, le=90),
+               device_id: str | None = None):
+    user = current_user(request)
+    start = report_days(days)[0]
+    cols = ("ts", "device_id", "child_id", "type", "subject", "duration_sec", "policy_id")
+    with db() as conn:
+        scope, args = report_scope(conn, user["id"], device_id)
+        rows = conn.execute(
+            f"SELECT {', '.join(cols)} FROM events "
+            f"WHERE {scope} AND date(ts, '{TZ_SHIFT}') >= ? ORDER BY ts",
+            (*args, start),
+        ).fetchall()
+        audit(conn, user["id"], "report_exported", f"days={days}, rows={len(rows)}",
+              ip=client_ip(request))
+
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(cols)
+    for r in rows:
+        writer.writerow([csv_safe(r[c]) for c in cols])
+    name = f"beduyai-bao-cao-{start}-{days}-ngay.csv"
+    return Response(
+        content="\ufeff" + buf.getvalue(),  # BOM để Excel đọc đúng tiếng Việt
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+### Báo cáo cho bố mẹ - End
