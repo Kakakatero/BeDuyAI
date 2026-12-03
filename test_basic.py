@@ -571,3 +571,90 @@ def test_command_validation():
     assert send_cmd(parent, "ws-dev9", type="add_time", minutes=0).status_code == 422
     assert send_cmd(parent, "ws-dev9", type="add_time", minutes=241).status_code == 422
     assert send_cmd(parent, "ws-dev9", type="format_disk").status_code == 422
+
+# ---------- Bảo mật đăng nhập và nhật ký ----------
+import main
+
+
+@pytest.fixture
+def clean_ip():
+    """Dọn bộ đếm lần sai theo IP trước và sau test, để test khác không bị chặn lây."""
+    with db() as conn:
+        conn.execute("DELETE FROM login_attempts")
+    yield
+    with db() as conn:
+        conn.execute("DELETE FROM login_attempts")
+
+
+def login_as(email, password):
+    return TestClient(app).post("/login", json={"email": email, "password": password})
+
+
+def test_register_rejects_short_password():
+    r = TestClient(app).post("/register", json={"email": "ngan@test.com", "password": "123456789"})
+    assert r.status_code == 422
+    r = TestClient(app).post("/register", json={"email": "du10@test.com", "password": "1234567890"})
+    assert r.status_code == 200
+
+
+def test_account_locked_after_5_failures(clean_ip):
+    TestClient(app).post("/register", json={"email": "lock@test.com", "password": "matkhau123"})
+    for _ in range(5):
+        assert login_as("lock@test.com", "sai-mat-khau").status_code == 401
+    # Đã khóa: nhập đúng cũng bị từ chối
+    r = login_as("lock@test.com", "matkhau123")
+    assert r.status_code == 429
+    # Viết hoa email cũng không lách được
+    assert login_as("LOCK@test.com", "matkhau123").status_code == 429
+
+
+def test_lock_expires_after_15_minutes(clean_ip):
+    TestClient(app).post("/register", json={"email": "lock2@test.com", "password": "matkhau123"})
+    for _ in range(5):
+        login_as("lock2@test.com", "sai-mat-khau")
+    assert login_as("lock2@test.com", "matkhau123").status_code == 429
+    with db() as conn:  # giả như đã qua 15 phút
+        conn.execute(
+            "UPDATE login_failures SET locked_until = ? WHERE email = ?",
+            (time.time() - 1, "lock2@test.com"),
+        )
+    assert login_as("lock2@test.com", "matkhau123").status_code == 200
+
+
+def test_successful_login_resets_failure_count(clean_ip):
+    TestClient(app).post("/register", json={"email": "reset@test.com", "password": "matkhau123"})
+    for _ in range(4):
+        login_as("reset@test.com", "sai-mat-khau")
+    assert login_as("reset@test.com", "matkhau123").status_code == 200
+    for _ in range(4):
+        assert login_as("reset@test.com", "sai-mat-khau").status_code == 401
+    assert login_as("reset@test.com", "matkhau123").status_code == 200
+
+
+def test_ip_rate_limit(clean_ip, monkeypatch):
+    monkeypatch.setattr(main, "IP_FAIL_LIMIT", 3)
+    TestClient(app).post("/register", json={"email": "ip@test.com", "password": "matkhau123"})
+    # Đoán 3 email khác nhau: không email nào bị khóa, nhưng IP thì bị chặn
+    for i in range(3):
+        assert login_as(f"khong-co-{i}@test.com", "doan-bua-1").status_code == 401
+    assert login_as("ip@test.com", "matkhau123").status_code == 429
+
+
+def test_audit_has_ip_and_old_new_values(clean_ip):
+    parent = make_client("auditip@test.com")
+    login_as("auditip@test.com", "sai-mat-khau")
+    r = parent.put("/policy", json={"daily_limit_minutes": 45, "blocked_domains": ["vidu.test"]})
+    assert r.status_code == 200
+    rows = parent.get("/audit").json()
+
+    changed = [x for x in rows if x["action"] == "policy_updated"][0]
+    assert changed["ip"] == "testclient"
+    old = json.loads(changed["old_value"])
+    new = json.loads(changed["new_value"])
+    assert old["daily_limit_minutes"] != 45
+    assert new["daily_limit_minutes"] == 45
+    assert new["blocked_domains"] == ["vidu.test"]
+
+    actions = [x["action"] for x in rows]
+    assert "login_failed" in actions
+    assert "login" in actions

@@ -225,9 +225,13 @@ def put_policy(p: PolicyIn, request: Request):
             "schedule_json = excluded.schedule_json",
             (user["id"], p.daily_limit_minutes, json.dumps(p.blocked_domains), weekend, sched_str),
         )
+        new = load_policy(conn, user["id"])
         audit(conn, user["id"], "policy_updated",
-            f"limit={p.daily_limit_minutes}, weekend={weekend}, blocked={len(p.blocked_domains)}")
-        return load_policy(conn, user["id"])
+              f"limit={p.daily_limit_minutes}, weekend={weekend}, blocked={len(p.blocked_domains)}",
+              ip=client_ip(request),
+              old_value=json.dumps(current, ensure_ascii=False),
+              new_value=json.dumps(new, ensure_ascii=False))
+        return new
 
 ### Viết hợp đồng (Literal: chỉ nhận giá trị gì)
 from typing import Literal
@@ -283,42 +287,70 @@ def list_events(request: Request):
 
 ### Viết hợp đồng - End
 
+from pydantic import Field
+
+
 class Credentials(BaseModel):
     email: str
     password: str
 
+
+class RegisterIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=10, max_length=128)  # đề: tối thiểu 10 ký tự
+
+
 @app.post("/register")
-def register(c: Credentials):
+def register(c: RegisterIn, request: Request):
     try:
         with db() as conn:
-            conn.execute(
+            cur = conn.execute(
                 "INSERT INTO users (email, password_hash) VALUES (?, ?)",
                 (c.email, ph.hash(c.password)),
             )
+            audit(conn, cur.lastrowid, "registered", ip=client_ip(request))
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="Email đã tồn tại")
     return {"registered": True}
 
+
 @app.post("/login")
-def login(c: Credentials, response: Response):
+def login(c: Credentials, request: Request, response: Response):
+    ip = client_ip(request)
+    key = c.email.strip().lower()  # đếm lần sai theo email, không phân biệt hoa thường
     with db() as conn:
+        if ip_blocked(conn, ip):
+            raise HTTPException(status_code=429, detail="Thử đăng nhập sai quá nhiều lần từ địa chỉ này, đợi 15 phút")
+        wait = login_locked_for(conn, key)
+        if wait > 0:
+            raise HTTPException(status_code=429, detail=f"Tài khoản tạm khóa, thử lại sau {int(wait // 60) + 1} phút")
+
         row = conn.execute(
             "SELECT id, password_hash FROM users WHERE email = ?", (c.email,)
         ).fetchone()
-    try:
-        if row is None:
-            raise VerifyMismatchError()
-        ph.verify(row["password_hash"], c.password)
-    except VerifyMismatchError:
-        raise HTTPException(status_code=401, detail="Sai email hoặc mật khẩu")
+        ok = False
+        if row is not None:
+            try:
+                ok = ph.verify(row["password_hash"], c.password)
+            except Exception:
+                ok = False
 
-    token = secrets.token_urlsafe(32)
-    with db() as conn:
-        conn.execute(
-            "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
-            (token, row["id"], time.time() + 12 * 3600),
-        )
-        audit(conn, row["id"], "login")
+        if ok:
+            conn.execute("DELETE FROM login_failures WHERE email = ?", (key,))
+            token = secrets.token_urlsafe(32)
+            conn.execute(
+                "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
+                (token, row["id"], time.time() + 12 * 3600),
+            )
+            audit(conn, row["id"], "login", ip=ip)
+        else:
+            locked_now = record_login_failure(conn, key, ip)
+            if row is not None:
+                audit(conn, row["id"], "login_locked" if locked_now else "login_failed", ip=ip)
+
+    # Báo lỗi SAU khi ra khỏi 'with' để lần sai vẫn được lưu lại
+    if not ok:
+        raise HTTPException(status_code=401, detail="Sai email hoặc mật khẩu")
     response.set_cookie("session", token, httponly=True, samesite="lax", max_age=12 * 3600)
     return {"logged_in": True}
 
@@ -432,11 +464,89 @@ def delete_account(request: Request, response: Response):
     response.delete_cookie("session")
     return {"account_deleted": True}
 
-def audit(conn, user_id, action, detail=""):
+### Bảo mật đăng nhập và nhật ký kiểm toán
+
+for col in ("ip TEXT", "old_value TEXT", "new_value TEXT"):
+    try:
+        with db() as conn:
+            conn.execute(f"ALTER TABLE audit_log ADD COLUMN {col}")
+    except sqlite3.OperationalError:
+        pass  # cột đã có từ lần chạy trước
+
+with db() as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS login_failures (
+            email TEXT PRIMARY KEY,
+            fails INTEGER NOT NULL DEFAULT 0,
+            last_fail REAL NOT NULL DEFAULT 0,
+            locked_until REAL NOT NULL DEFAULT 0
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS login_attempts (
+            ip TEXT NOT NULL,
+            ts REAL NOT NULL
+        )
+    """)
+
+MAX_FAILS = 5              # sai 5 lần liên tiếp
+LOCK_SECONDS = 15 * 60     # thì khóa tài khoản 15 phút
+IP_WINDOW = 15 * 60        # trong 15 phút
+IP_FAIL_LIMIT = 20         # một IP sai quá 20 lần thì chặn IP đó
+
+
+def client_ip(request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+def audit(conn, user_id, action, detail="", ip=None, old_value=None, new_value=None):
     conn.execute(
-        "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?, ?, ?, ?)",
-        (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), user_id, action, detail),
+        "INSERT INTO audit_log (ts, user_id, action, detail, ip, old_value, new_value) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), user_id, action, detail,
+         ip, old_value, new_value),
     )
+
+
+def login_locked_for(conn, email) -> float:
+    """Tài khoản còn bị khóa bao nhiêu giây (0 nếu không khóa)."""
+    row = conn.execute(
+        "SELECT locked_until FROM login_failures WHERE email = ?", (email,)
+    ).fetchone()
+    return max(0.0, row["locked_until"] - time.time()) if row else 0.0
+
+
+def ip_blocked(conn, ip) -> bool:
+    n = conn.execute(
+        "SELECT COUNT(*) AS n FROM login_attempts WHERE ip = ? AND ts > ?",
+        (ip, time.time() - IP_WINDOW),
+    ).fetchone()["n"]
+    return n >= IP_FAIL_LIMIT
+
+
+def record_login_failure(conn, email, ip) -> bool:
+    """Ghi một lần sai. Trả về True nếu lần sai này làm tài khoản bị khóa."""
+    now = time.time()
+    conn.execute("DELETE FROM login_attempts WHERE ts < ?", (now - IP_WINDOW,))
+    conn.execute("INSERT INTO login_attempts (ip, ts) VALUES (?, ?)", (ip, now))
+    conn.execute(
+        "INSERT INTO login_failures (email, fails, last_fail) VALUES (?, 1, ?) "
+        "ON CONFLICT(email) DO UPDATE SET "
+        "fails = CASE WHEN last_fail < ? THEN 1 ELSE fails + 1 END, last_fail = ?",
+        (email, now, now - LOCK_SECONDS, now),
+    )
+    fails = conn.execute(
+        "SELECT fails FROM login_failures WHERE email = ?", (email,)
+    ).fetchone()["fails"]
+    if fails >= MAX_FAILS:
+        conn.execute(
+            "UPDATE login_failures SET fails = 0, locked_until = ? WHERE email = ?",
+            (now + LOCK_SECONDS, email),
+        )
+        return True
+    return False
+
+### Bảo mật đăng nhập và nhật ký kiểm toán - End
 
 
 @app.get("/audit")
@@ -444,7 +554,7 @@ def list_audit(request: Request):
     user = current_user(request)
     with db() as conn:
         rows = conn.execute(
-            "SELECT ts, action, detail FROM audit_log "
+            "SELECT ts, action, detail, ip, old_value, new_value FROM audit_log "
             "WHERE user_id = ? ORDER BY id DESC LIMIT 50",
             (user["id"],),
         ).fetchall()
@@ -696,7 +806,7 @@ def touch_device(conn, device_id, applied_version=None):
                      (time.time(), applied_version, device_id))
 ### Nhịp tim - End
 
-### Lệnh khẩn gửi cho agent (WebSocket) - Start
+### Lệnh khẩn gửi cho agent (WebSocket)
 
 with db() as conn:
     conn.execute("""
@@ -746,7 +856,7 @@ def create_command(conn, owner_id, device_id, type, minutes=None):
 
 ### Lệnh khẩn gửi cho agent (WebSocket) - End
 
-### WebSocket cho agent - Start
+### WebSocket cho agent
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -862,7 +972,7 @@ async def ws_agent(ws: WebSocket, device_id: str):
 
 ### WebSocket cho agent - End
 
-### Bố mẹ ra lệnh khẩn - Start
+### Bố mẹ ra lệnh khẩn
 
 from typing import Literal
 
