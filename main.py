@@ -695,3 +695,217 @@ def touch_device(conn, device_id, applied_version=None):
         conn.execute("UPDATE devices SET last_seen = ?, applied_version = ? WHERE device_id = ?",
                      (time.time(), applied_version, device_id))
 ### Nhịp tim - End
+
+### Lệnh khẩn gửi cho agent (WebSocket) - Start
+
+with db() as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS commands (
+            command_id TEXT PRIMARY KEY,
+            device_id TEXT NOT NULL,
+            owner_id INTEGER NOT NULL,
+            type TEXT NOT NULL,
+            minutes INTEGER,
+            status TEXT NOT NULL DEFAULT 'pending',
+            detail TEXT NOT NULL DEFAULT '',
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        )
+    """)
+
+COMMAND_TYPES = {"lock_now", "add_time"}
+
+
+def command_payload(row) -> dict:
+    """Phần nội dung lệnh đúng định dạng của agent (add_time mới có 'minutes')."""
+    cmd = {"command_id": row["command_id"], "type": row["type"]}
+    if row["type"] == "add_time":
+        cmd["minutes"] = row["minutes"]
+    return cmd
+
+
+def signed_command(row) -> dict:
+    """Lệnh kèm chữ ký HMAC: {"command": {...}, "signature": "..."}."""
+    cmd = command_payload(row)
+    return {"command": cmd, "signature": sign(cmd)}
+
+
+def create_command(conn, owner_id, device_id, type, minutes=None):
+    """Ghi lệnh vào sổ với trạng thái 'pending', trả về dòng vừa tạo."""
+    command_id = secrets.token_urlsafe(12)
+    now = time.time()
+    conn.execute(
+        "INSERT INTO commands "
+        "(command_id, device_id, owner_id, type, minutes, status, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
+        (command_id, device_id, owner_id, type, minutes, now, now),
+    )
+    return conn.execute(
+        "SELECT * FROM commands WHERE command_id = ?", (command_id,)
+    ).fetchone()
+
+### Lệnh khẩn gửi cho agent (WebSocket) - End
+
+### WebSocket cho agent - Start
+
+from fastapi import WebSocket, WebSocketDisconnect
+
+
+class AgentConnections:
+    """Danh sách agent đang nối: device_id -> WebSocket."""
+
+    def __init__(self):
+        self.active = {}
+
+    async def add(self, device_id, ws):
+        old = self.active.get(device_id)
+        self.active[device_id] = ws
+        if old is not None:  # cùng một máy nối lại: đóng đường dây cũ
+            try:
+                await old.close(code=1000)
+            except Exception:
+                pass
+
+    def remove(self, device_id, ws):
+        if self.active.get(device_id) is ws:
+            del self.active[device_id]
+
+    def get(self, device_id):
+        return self.active.get(device_id)
+
+
+connections = AgentConnections()
+
+STATUS_FROM_AGENT = {"processing", "applied", "failed"}
+
+
+def pending_commands(conn, device_id):
+    """Lệnh chưa xong của một máy, theo thứ tự tạo."""
+    return conn.execute(
+        "SELECT * FROM commands WHERE device_id = ? "
+        "AND status IN ('pending', 'sent', 'processing') ORDER BY created_at",
+        (device_id,),
+    ).fetchall()
+
+
+def set_command_status(conn, command_id, device_id, status, detail=""):
+    """Agent báo trạng thái. Chỉ nhận cho lệnh của đúng máy đó, và không lùi lại
+    khi lệnh đã 'applied' hoặc 'failed'. Trả về owner_id nếu có cập nhật."""
+    row = conn.execute(
+        "SELECT owner_id FROM commands WHERE command_id = ? AND device_id = ?",
+        (command_id, device_id),
+    ).fetchone()
+    if row is None:
+        return None
+    result = conn.execute(
+        "UPDATE commands SET status = ?, detail = ?, updated_at = ? "
+        "WHERE command_id = ? AND device_id = ? AND status NOT IN ('applied', 'failed')",
+        (status, detail, time.time(), command_id, device_id),
+    )
+    return row["owner_id"] if result.rowcount else None
+
+
+async def send_command(ws, row):
+    """Gửi một lệnh đã ký qua WebSocket, rồi đổi 'pending' thành 'sent'."""
+    await ws.send_json(signed_command(row))
+    with db() as conn:
+        conn.execute(
+            "UPDATE commands SET status = 'sent', updated_at = ? "
+            "WHERE command_id = ? AND status = 'pending'",
+            (time.time(), row["command_id"]),
+        )
+
+
+@app.websocket("/ws/agent")
+async def ws_agent(ws: WebSocket, device_id: str):
+    # Xác thực bằng header 'Authorization: Bearer ...' như /agent/policy
+    try:
+        token_device, owner_id = device_auth(ws)
+    except HTTPException:
+        await ws.close(code=1008)
+        return
+    if device_id != token_device:
+        await ws.close(code=1008)
+        return
+
+    await ws.accept()
+    await connections.add(device_id, ws)
+    try:
+        with db() as conn:
+            touch_device(conn, device_id)
+            rows = pending_commands(conn, device_id)
+        for row in rows:  # lệnh nằm chờ lúc máy mất mạng: gửi bù
+            await send_command(ws, row)
+
+        while True:
+            text = await ws.receive_text()
+            try:
+                msg = json.loads(text)
+            except ValueError:
+                continue
+            if not isinstance(msg, dict):
+                continue
+            command_id = msg.get("command_id")
+            status = msg.get("status")
+            if not isinstance(command_id, str) or status not in STATUS_FROM_AGENT:
+                continue
+            detail = str(msg.get("detail", ""))[:200]
+            with db() as conn:
+                touch_device(conn, device_id)
+                owner = set_command_status(conn, command_id, device_id, status, detail)
+                if owner is not None and status in ("applied", "failed"):
+                    audit(conn, owner, f"command_{status}", f"{command_id} {detail}".strip())
+    except WebSocketDisconnect:
+        pass
+    finally:
+        connections.remove(device_id, ws)
+
+### WebSocket cho agent - End
+
+### Bố mẹ ra lệnh khẩn - Start
+
+from typing import Literal
+
+
+class CommandIn(BaseModel):
+    type: Literal["lock_now", "add_time"]
+    minutes: int | None = Field(default=None, ge=1, le=240)
+
+
+@app.post("/devices/{device_id}/commands")
+async def send_device_command(device_id: str, c: CommandIn, request: Request):
+    user = current_user(request)
+    if c.type == "add_time" and c.minutes is None:
+        raise HTTPException(status_code=422, detail="add_time cần 'minutes' từ 1 đến 240")
+
+    with db() as conn:
+        # Chỉ chủ của máy mới ra lệnh được (chống IDOR)
+        dev = conn.execute(
+            "SELECT device_id FROM devices WHERE device_id = ? AND owner_id = ?",
+            (device_id, user["id"]),
+        ).fetchone()
+        if dev is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
+        row = create_command(
+            conn, user["id"], device_id, c.type,
+            c.minutes if c.type == "add_time" else None,
+        )
+        audit(conn, user["id"], "command_created", f"{row['command_id']} {c.type} {device_id}")
+
+    # Máy đang nối thì gửi ngay; không thì lệnh nằm chờ trong sổ
+    delivered = False
+    ws = connections.get(device_id)
+    if ws is not None:
+        try:
+            await send_command(ws, row)
+            delivered = True
+        except Exception:
+            connections.remove(device_id, ws)
+
+    return {
+        "command_id": row["command_id"],
+        "status": "sent" if delivered else "pending",
+        "online": delivered,
+    }
+
+### Bố mẹ ra lệnh khẩn - End

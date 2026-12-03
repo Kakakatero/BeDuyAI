@@ -404,3 +404,170 @@ def test_device_goes_offline_after_90_seconds():
         conn.execute("UPDATE devices SET last_seen = ? WHERE device_id = ?",
                      (time.time() - 200, "hb-dev5"))
     assert device_row(parent, "hb-dev5")["online"] is False
+
+# ---------- WebSocket: lệnh khẩn ----------
+import pytest
+from starlette.websockets import WebSocketDisconnect
+from main import connections, db
+
+
+def ws_url(device_id):
+    return f"/ws/agent?device_id={device_id}"
+
+
+def command_signature_ok(msg):
+    """Làm như agent: tính lại HMAC trên nội dung lệnh rồi so với chữ ký nhận được."""
+    key = os.environ["BEDUYAI_POLICY_KEY"].encode("utf-8")
+    body = json.dumps(
+        msg["command"], sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
+    expected = hmac.new(key, body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, msg["signature"])
+
+
+def wait_until(check, seconds=3):
+    end = time.time() + seconds
+    while time.time() < end:
+        if check():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def wait_connected(device_id):
+    assert wait_until(lambda: connections.get(device_id) is not None), "agent chưa nối xong"
+
+
+def wait_disconnected(device_id):
+    assert wait_until(lambda: connections.get(device_id) is None), "agent chưa ngắt xong"
+
+
+def command_status(command_id):
+    with db() as conn:
+        row = conn.execute(
+            "SELECT status FROM commands WHERE command_id = ?", (command_id,)
+        ).fetchone()
+    return row["status"] if row else None
+
+
+def send_cmd(parent, device_id, **body):
+    return parent.post(f"/devices/{device_id}/commands", json=body)
+
+
+def test_ws_rejects_missing_token():
+    with pytest.raises(WebSocketDisconnect):
+        with TestClient(app).websocket_connect(ws_url("ws-none")):
+            pass
+
+
+def test_ws_rejects_garbage_token():
+    with pytest.raises(WebSocketDisconnect):
+        with TestClient(app).websocket_connect(
+            ws_url("ws-none"), headers={"Authorization": "Bearer khong-phai-token"}
+        ):
+            pass
+
+
+def test_ws_rejects_token_of_another_device():
+    parent, tok = enroll_with_parent("ws3@test.com", "ws-dev3")
+    with pytest.raises(WebSocketDisconnect):
+        with TestClient(app).websocket_connect(ws_url("may-khac"), headers=bearer(tok)):
+            pass
+
+
+def test_ws_live_lock_now_reaches_agent():
+    parent, tok = enroll_with_parent("ws4@test.com", "ws-dev4")
+    with TestClient(app).websocket_connect(ws_url("ws-dev4"), headers=bearer(tok)) as ws:
+        wait_connected("ws-dev4")
+        r = send_cmd(parent, "ws-dev4", type="lock_now")
+        assert r.status_code == 200
+        assert r.json()["status"] == "sent"
+        assert r.json()["online"] is True
+        msg = ws.receive_json()
+    assert msg["command"]["type"] == "lock_now"
+    assert "minutes" not in msg["command"]
+    assert msg["command"]["command_id"] == r.json()["command_id"]
+    assert command_signature_ok(msg)
+
+
+def test_ws_add_time_has_minutes_and_tampering_is_detected():
+    parent, tok = enroll_with_parent("ws5@test.com", "ws-dev5")
+    with TestClient(app).websocket_connect(ws_url("ws-dev5"), headers=bearer(tok)) as ws:
+        wait_connected("ws-dev5")
+        send_cmd(parent, "ws-dev5", type="add_time", minutes=15)
+        msg = ws.receive_json()
+    assert msg["command"]["type"] == "add_time"
+    assert msg["command"]["minutes"] == 15
+    assert command_signature_ok(msg)
+    msg["command"]["minutes"] = 240  # kẻ xấu sửa số phút giữa đường
+    assert not command_signature_ok(msg)
+
+
+def test_ws_offline_command_waits_and_is_redelivered_until_applied():
+    parent, tok = enroll_with_parent("ws6@test.com", "ws-dev6")
+    agent = TestClient(app)
+
+    # Máy chưa nối: lệnh nằm chờ
+    r1 = send_cmd(parent, "ws-dev6", type="lock_now")
+    assert r1.json()["status"] == "pending"
+    assert r1.json()["online"] is False
+    id1 = r1.json()["command_id"]
+
+    # Nối vào: nhận lệnh nằm chờ, chữ ký đúng
+    with agent.websocket_connect(ws_url("ws-dev6"), headers=bearer(tok)) as ws:
+        msg = ws.receive_json()
+        assert msg["command"]["command_id"] == id1
+        assert command_signature_ok(msg)
+    wait_disconnected("ws-dev6")
+    assert wait_until(lambda: command_status(id1) == "sent")
+
+    # Chưa báo 'applied' thì nối lại vẫn được gửi lại (agent tự bỏ qua lệnh trùng)
+    with agent.websocket_connect(ws_url("ws-dev6"), headers=bearer(tok)) as ws:
+        assert ws.receive_json()["command"]["command_id"] == id1
+        ws.send_json({"command_id": id1, "status": "applied", "detail": "da khoa"})
+        assert wait_until(lambda: command_status(id1) == "applied")
+    wait_disconnected("ws-dev6")
+
+    # Đã xong thì không gửi lại: lệnh đầu tiên nhận được là lệnh mới
+    r2 = send_cmd(parent, "ws-dev6", type="add_time", minutes=10)
+    id2 = r2.json()["command_id"]
+    with agent.websocket_connect(ws_url("ws-dev6"), headers=bearer(tok)) as ws:
+        assert ws.receive_json()["command"]["command_id"] == id2
+
+
+def test_ws_applied_is_recorded_and_cannot_be_rolled_back():
+    parent, tok = enroll_with_parent("ws7@test.com", "ws-dev7")
+    with TestClient(app).websocket_connect(ws_url("ws-dev7"), headers=bearer(tok)) as ws:
+        wait_connected("ws-dev7")
+        cid = send_cmd(parent, "ws-dev7", type="lock_now").json()["command_id"]
+        ws.receive_json()
+        ws.send_json({"command_id": cid, "status": "processing"})
+        ws.send_json({"command_id": cid, "status": "applied", "detail": "ok"})
+        assert wait_until(lambda: command_status(cid) == "applied")
+        ws.send_json({"command_id": cid, "status": "processing"})  # tin đến trễ
+        time.sleep(0.3)
+        assert command_status(cid) == "applied"
+    with db() as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) AS n FROM audit_log "
+            "WHERE action = 'command_applied' AND detail LIKE ?",
+            (cid + "%",),
+        ).fetchone()["n"]
+    assert n == 1
+
+
+def test_command_only_for_own_device():
+    enroll_with_parent("ws8a@test.com", "ws-dev8")
+    parent_b = make_client("ws8b@test.com")
+    assert send_cmd(parent_b, "ws-dev8", type="lock_now").status_code == 404
+    assert send_cmd(parent_b, "khong-ton-tai", type="lock_now").status_code == 404
+    # chưa đăng nhập
+    assert send_cmd(TestClient(app), "ws-dev8", type="lock_now").status_code == 401
+
+
+def test_command_validation():
+    parent, tok = enroll_with_parent("ws9@test.com", "ws-dev9")
+    assert send_cmd(parent, "ws-dev9", type="add_time").status_code == 422
+    assert send_cmd(parent, "ws-dev9", type="add_time", minutes=0).status_code == 422
+    assert send_cmd(parent, "ws-dev9", type="add_time", minutes=241).status_code == 422
+    assert send_cmd(parent, "ws-dev9", type="format_disk").status_code == 422
