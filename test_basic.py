@@ -658,3 +658,87 @@ def test_audit_has_ip_and_old_new_values(clean_ip):
     actions = [x["action"] for x in rows]
     assert "login_failed" in actions
     assert "login" in actions
+
+# ---------- Hạn lưu 90 ngày và xóa dữ liệu của con ----------
+
+def iso(ts):
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ts))
+
+
+def insert_event(device_id, ts, key):
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO events (event_hash, ts, device_id, child_id, type, subject, duration_sec, policy_id) "
+            "VALUES (?, ?, ?, NULL, 'app_start', 'notepad.exe', 0, '1')",
+            (key, ts, device_id),
+        )
+
+
+def count_events(device_id):
+    with db() as conn:
+        return conn.execute(
+            "SELECT COUNT(*) AS n FROM events WHERE device_id = ?", (device_id,)
+        ).fetchone()["n"]
+
+
+def test_purge_removes_only_data_older_than_90_days():
+    parent, tok = enroll_with_parent("ret1@test.com", "ret-dev1")
+    now = time.time()
+    insert_event("ret-dev1", iso(now - 91 * 86400), "ret-old")
+    insert_event("ret-dev1", iso(now - 89 * 86400), "ret-new")
+    with db() as conn:
+        counts = main.purge_old_data(conn, now=now)
+    assert counts["events"] >= 1
+    with db() as conn:
+        left = {r["event_hash"] for r in conn.execute(
+            "SELECT event_hash FROM events WHERE device_id = ?", ("ret-dev1",))}
+    assert left == {"ret-new"}
+    assert get_policy("ret-dev1", bearer(tok)).status_code == 200  # máy vẫn dùng bình thường
+
+
+def test_delete_child_data_wipes_server_and_tells_agent():
+    parent, tok = enroll_with_parent("wipe1@test.com", "wipe-dev1")
+    insert_event("wipe-dev1", iso(time.time()), "wipe-e1")
+    with TestClient(app).websocket_connect(ws_url("wipe-dev1"), headers=bearer(tok)) as ws:
+        wait_connected("wipe-dev1")
+        r = parent.delete("/events")
+        assert r.status_code == 200
+        assert r.json()["deleted"] == 1
+        assert r.json()["agents_notified"] == ["wipe-dev1"]
+        msg = ws.receive_json()
+    assert msg["command"]["type"] == "wipe_data"
+    assert command_signature_ok(msg)
+    assert count_events("wipe-dev1") == 0
+
+
+def test_delete_child_data_offline_agent_gets_wipe_later():
+    parent, tok = enroll_with_parent("wipe2@test.com", "wipe-dev2")
+    r = parent.delete("/events")
+    assert r.json()["agents_pending"] == ["wipe-dev2"]
+    with TestClient(app).websocket_connect(ws_url("wipe-dev2"), headers=bearer(tok)) as ws:
+        assert ws.receive_json()["command"]["type"] == "wipe_data"
+
+
+def test_delete_child_data_only_touches_own_devices():
+    enroll_with_parent("wipe3a@test.com", "wipe-dev3a")
+    parent_b, _ = enroll_with_parent("wipe3b@test.com", "wipe-dev3b")
+    insert_event("wipe-dev3a", iso(time.time()), "w3a")
+    insert_event("wipe-dev3b", iso(time.time()), "w3b")
+    parent_b.delete("/events")
+    assert count_events("wipe-dev3a") == 1
+    assert count_events("wipe-dev3b") == 0
+
+
+def test_remove_device_closes_websocket_and_kills_tokens():
+    parent, tok = enroll_with_parent("rm1@test.com", "rm-dev1")
+    with TestClient(app).websocket_connect(ws_url("rm-dev1"), headers=bearer(tok)) as ws:
+        wait_connected("rm-dev1")
+        assert parent.delete("/devices/rm-dev1").status_code == 200
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    assert get_policy("rm-dev1", bearer(tok)).status_code == 401
+    with db() as conn:
+        n = conn.execute(
+            "SELECT COUNT(*) AS n FROM device_tokens WHERE device_id = ?", ("rm-dev1",)
+        ).fetchone()["n"]
+    assert n == 0

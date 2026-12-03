@@ -420,8 +420,28 @@ def list_devices(request: Request):
         for r in rows
     ]
 
+### Gỡ máy, xóa dữ liệu của con, xóa tài khoản
+
+async def close_agent(device_id):
+    """Cắt đường WebSocket của một máy (khi gỡ máy hoặc xóa tài khoản)."""
+    ws = connections.get(device_id)
+    if ws is not None:
+        connections.remove(device_id, ws)
+        try:
+            await ws.close(code=1008)
+        except Exception:
+            pass
+
+
+def forget_device(conn, device_id):
+    """Xóa mọi thứ gắn với một máy: sự kiện, token, lệnh."""
+    conn.execute("DELETE FROM events WHERE device_id = ?", (device_id,))
+    conn.execute("DELETE FROM device_tokens WHERE device_id = ?", (device_id,))
+    conn.execute("DELETE FROM commands WHERE device_id = ?", (device_id,))
+
+
 @app.delete("/devices/{device_id}")
-def remove_device(device_id: str, request: Request):
+async def remove_device(device_id: str, request: Request):
     user = current_user(request)
     with db() as conn:
         cur = conn.execute(
@@ -430,39 +450,73 @@ def remove_device(device_id: str, request: Request):
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
-        conn.execute("DELETE FROM events WHERE device_id = ?", (device_id,))
-        audit(conn, user["id"], "device_removed", device_id)
+        forget_device(conn, device_id)
+        audit(conn, user["id"], "device_removed", device_id, ip=client_ip(request))
+    await close_agent(device_id)
     return {"removed": device_id}
 
+
 @app.delete("/events")
-def clear_events(request: Request):
+async def clear_events(request: Request):
+    """Nút 'Xóa toàn bộ dữ liệu của con tôi': xóa trên server và ra lệnh agent xóa bộ đệm."""
     user = current_user(request)
     with db() as conn:
-        cur = conn.execute(
+        devices = [
+            r["device_id"]
+            for r in conn.execute(
+                "SELECT device_id FROM devices WHERE owner_id = ?", (user["id"],)
+            ).fetchall()
+        ]
+        deleted = conn.execute(
             "DELETE FROM events WHERE device_id IN "
             "(SELECT device_id FROM devices WHERE owner_id = ?)",
             (user["id"],),
-        )
-        audit(conn, user["id"], "events_deleted", f"deleted={cur.rowcount}")
-    return {"deleted": cur.rowcount}
+        ).rowcount
+        wipe_rows = [create_command(conn, user["id"], d, "wipe_data") for d in devices]
+        audit(conn, user["id"], "events_deleted",
+              f"deleted={deleted}, devices={len(devices)}", ip=client_ip(request))
+
+    notified, pending = [], []
+    for row in wipe_rows:
+        ws = connections.get(row["device_id"])
+        if ws is not None:
+            try:
+                await send_command(ws, row)
+                notified.append(row["device_id"])
+                continue
+            except Exception:
+                connections.remove(row["device_id"], ws)
+        pending.append(row["device_id"])  # máy đang tắt: nối lại sẽ nhận lệnh xóa
+    return {"deleted": deleted, "agents_notified": notified, "agents_pending": pending}
+
 
 @app.delete("/me")
-def delete_account(request: Request, response: Response):
+async def delete_account(request: Request, response: Response):
     user = current_user(request)
     uid = user["id"]
     with db() as conn:
-        conn.execute(
-            "DELETE FROM events WHERE device_id IN "
-            "(SELECT device_id FROM devices WHERE owner_id = ?)",
-            (uid,),
-        )
+        devices = [
+            r["device_id"]
+            for r in conn.execute(
+                "SELECT device_id FROM devices WHERE owner_id = ?", (uid,)
+            ).fetchall()
+        ]
+        for d in devices:
+            forget_device(conn, d)
         conn.execute("DELETE FROM devices WHERE owner_id = ?", (uid,))
         conn.execute("DELETE FROM policies WHERE owner_id = ?", (uid,))
+        conn.execute("DELETE FROM pairing_codes WHERE owner_id = ?", (uid,))
+        conn.execute("DELETE FROM commands WHERE owner_id = ?", (uid,))
         conn.execute("DELETE FROM audit_log WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+        conn.execute("DELETE FROM login_failures WHERE email = ?", (user["email"].strip().lower(),))
         conn.execute("DELETE FROM users WHERE id = ?", (uid,))
+    for d in devices:
+        await close_agent(d)
     response.delete_cookie("session")
     return {"account_deleted": True}
+
+### Gỡ máy, xóa dữ liệu của con, xóa tài khoản - End
 
 ### Bảo mật đăng nhập và nhật ký kiểm toán
 
@@ -1019,3 +1073,50 @@ async def send_device_command(device_id: str, c: CommandIn, request: Request):
     }
 
 ### Bố mẹ ra lệnh khẩn - End
+
+### Hạn lưu trữ 90 ngày
+
+import asyncio
+
+RETENTION_DAYS = 90
+PURGE_EVERY_SEC = 6 * 3600
+
+
+def purge_old_data(conn, now=None):
+    """Xóa dữ liệu quá 90 ngày và những thứ đã hết hạn. Trả về số dòng đã xóa mỗi bảng."""
+    now = time.time() if now is None else now
+    cutoff = now - RETENTION_DAYS * 86400
+    cutoff_day = time.strftime("%Y-%m-%d", time.gmtime(cutoff))
+
+    def run(sql, args):
+        return conn.execute(sql, args).rowcount
+
+    return {
+        # ts dạng ISO 'YYYY-MM-DD...': so 10 ký tự đầu (ngày) là đủ
+        "events": run("DELETE FROM events WHERE substr(ts, 1, 10) < ?", (cutoff_day,)),
+        "audit_log": run("DELETE FROM audit_log WHERE substr(ts, 1, 10) < ?", (cutoff_day,)),
+        "commands": run("DELETE FROM commands WHERE updated_at < ?", (cutoff,)),
+        "sessions": run("DELETE FROM sessions WHERE expires_at < ?", (now,)),
+        "pairing_codes": run("DELETE FROM pairing_codes WHERE expires_at < ?", (now,)),
+        "device_tokens": run("DELETE FROM device_tokens WHERE expires_at < ? OR revoked = 1", (now,)),
+        "login_attempts": run("DELETE FROM login_attempts WHERE ts < ?", (now - IP_WINDOW,)),
+    }
+
+
+async def purge_loop():
+    while True:
+        try:
+            with db() as conn:
+                counts = purge_old_data(conn)
+            if any(counts.values()):
+                print("Dọn dữ liệu quá hạn:", counts)
+        except Exception as e:
+            print("Lỗi khi dọn dữ liệu:", e)
+        await asyncio.sleep(PURGE_EVERY_SEC)
+
+
+@app.on_event("startup")
+async def start_purge_loop():
+    asyncio.create_task(purge_loop())  # chạy ngay khi bật server, rồi mỗi 6 tiếng
+
+### Hạn lưu trữ 90 ngày - End
