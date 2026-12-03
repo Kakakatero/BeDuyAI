@@ -39,6 +39,7 @@ def make_client(email, password="matkhau123"):
     c.post("/register", json={"email": email, "password": password})
     r = c.post("/login", json={"email": email, "password": password})
     assert r.status_code == 200
+    c.headers["X-CSRF-Token"] = c.cookies.get("csrf_token", "")
     return c
 
 
@@ -813,3 +814,36 @@ def test_report_csv_export():
     assert "ts,device_id,child_id,type,subject,duration_sec,policy_id" in text
     assert "game.exe" in text
     assert "'=HYPERLINK" in text      # đã vô hiệu hóa công thức
+
+# ---------- CSRF và cờ cookie ----------
+
+def login_cookies(email, password="matkhau123"):
+    c = TestClient(app)
+    c.post("/register", json={"email": email, "password": password})
+    r = c.post("/login", json={"email": email, "password": password})
+    lines = r.headers.get_list("set-cookie")
+    return {line.split("=", 1)[0]: line.lower() for line in lines}
+
+
+def test_write_needs_csrf_header():
+    parent = make_client("csrf1@test.com")
+    token = parent.headers.pop("X-CSRF-Token")
+    assert parent.post("/pairing-codes").status_code == 403
+    assert parent.post("/pairing-codes", headers={"X-CSRF-Token": "sai"}).status_code == 403
+    assert parent.post("/pairing-codes", headers={"X-CSRF-Token": token}).status_code == 200
+    assert parent.get("/devices").status_code == 200  # chỉ đọc thì không cần mã
+
+
+def test_session_cookie_hidden_from_js_csrf_cookie_readable():
+    cookies = login_cookies("csrf2@test.com")
+    assert "httponly" in cookies["session"]
+    assert "samesite=lax" in cookies["session"]
+    assert "httponly" not in cookies["csrf_token"]
+    assert "secure" not in cookies["session"]  # chưa bật https
+
+
+def test_cookies_secure_when_https_enabled(monkeypatch):
+    monkeypatch.setenv("BEDUYAI_COOKIE_SECURE", "1")
+    cookies = login_cookies("csrf3@test.com")
+    assert "secure" in cookies["session"]
+    assert "secure" in cookies["csrf_token"]

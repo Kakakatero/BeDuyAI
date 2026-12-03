@@ -199,13 +199,19 @@
     return `Yêu cầu thất bại (HTTP ${status}).`;
   }
 
+  function csrfToken() {
+    const m = document.cookie.match(/(?:^|;\s*)csrf_token=([^;]+)/);
+    return m ? decodeURIComponent(m[1]) : '';
+  }
+
   async function api(path, options = {}) {
     let res;
     try {
+      const { headers = {}, ...rest } = options;
       res = await fetch(path, {
         credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json' },
-        ...options,
+        ...rest,
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken(), ...headers },
       });
     } catch {
       server.healthOk = false;

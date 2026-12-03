@@ -338,9 +338,10 @@ def login(c: Credentials, request: Request, response: Response):
         if ok:
             conn.execute("DELETE FROM login_failures WHERE email = ?", (key,))
             token = secrets.token_urlsafe(32)
+            csrf = secrets.token_urlsafe(32)
             conn.execute(
-                "INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)",
-                (token, row["id"], time.time() + 12 * 3600),
+                "INSERT INTO sessions (token, user_id, expires_at, csrf) VALUES (?, ?, ?, ?)",
+                (token, row["id"], time.time() + 12 * 3600, csrf),
             )
             audit(conn, row["id"], "login", ip=ip)
         else:
@@ -351,7 +352,11 @@ def login(c: Credentials, request: Request, response: Response):
     # Báo lỗi SAU khi ra khỏi 'with' để lần sai vẫn được lưu lại
     if not ok:
         raise HTTPException(status_code=401, detail="Sai email hoặc mật khẩu")
-    response.set_cookie("session", token, httponly=True, samesite="lax", max_age=12 * 3600)
+    secure = os.environ.get("BEDUYAI_COOKIE_SECURE") == "1"  # bật khi chạy https
+    response.set_cookie("session", token, httponly=True, samesite="lax",
+                        secure=secure, max_age=12 * 3600)
+    response.set_cookie("csrf_token", csrf, httponly=False, samesite="lax",
+                        secure=secure, max_age=12 * 3600)
     return {"logged_in": True}
 
 def current_user(request: Request):
@@ -1245,3 +1250,35 @@ def report_csv(request: Request, days: int = Query(7, ge=1, le=90),
     )
 
 ### Báo cáo cho bố mẹ - End
+
+### Chống CSRF
+
+from fastapi.responses import JSONResponse
+
+try:
+    with db() as conn:
+        conn.execute("ALTER TABLE sessions ADD COLUMN csrf TEXT")
+except sqlite3.OperationalError:
+    pass  # cột đã có
+
+CSRF_EXEMPT = {"/login", "/register"}       # chưa có phiên thì chưa có mã
+WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+@app.middleware("http")
+async def csrf_guard(request: Request, call_next):
+    if request.method in WRITE_METHODS and request.url.path not in CSRF_EXEMPT:
+        session = request.cookies.get("session")
+        if session:  # chỉ yêu cầu dùng cookie mới cần (agent dùng token thì không)
+            with db() as conn:
+                row = conn.execute(
+                    "SELECT csrf FROM sessions WHERE token = ?", (session,)
+                ).fetchone()
+            if row is not None:
+                sent = request.headers.get("x-csrf-token", "")
+                if not row["csrf"] or not hmac.compare_digest(sent, row["csrf"]):
+                    return JSONResponse(status_code=403,
+                                        content={"detail": "Thiếu hoặc sai mã CSRF"})
+    return await call_next(request)
+
+### Chống CSRF - End

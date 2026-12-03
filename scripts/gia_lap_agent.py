@@ -91,6 +91,7 @@ r = parent.post("/login", json={"email": PARENT_EMAIL, "password": PARENT_PASSWO
 if r.status_code != 200:
     fail(f"Đăng nhập thất bại: {r.status_code} {r.text}")
 ok("Đăng nhập được")
+parent.headers["X-CSRF-Token"] = parent.cookies.get("csrf_token", "")
 r = parent.post("/pairing-codes")
 if r.status_code != 200:
     fail(f"Tạo mã thất bại: {r.status_code} {r.text}")
