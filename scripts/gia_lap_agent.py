@@ -18,6 +18,7 @@ import os
 import secrets
 import sys
 import time
+import ssl
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,9 @@ WS_SERVER = SERVER.replace("http://", "ws://", 1).replace("https://", "wss://", 
 PARENT_EMAIL = "giaLap@beduyai.local"
 PARENT_PASSWORD = "matkhau-gia-lap-123"
 DEVICE_ID = "may-gia-lap-" + secrets.token_hex(3)
+CA_FILE = os.environ.get("BEDUYAI_CA_FILE")  # ví dụ certs/ca.crt khi chạy https
+SSL_CTX = ssl.create_default_context(cafile=CA_FILE) if SERVER.startswith("https") else None
+VERIFY = SSL_CTX if SSL_CTX is not None else True
 
 passed = 0
 
@@ -81,11 +85,12 @@ print(f"Máy giả lập: {DEVICE_ID}")
 
 # ---------------------------------------------------------------- bố mẹ
 step("1. Bố mẹ đăng nhập và tạo mã ghép đôi")
-parent = httpx.Client(base_url=SERVER, timeout=10)
+parent = httpx.Client(base_url=SERVER, timeout=10, verify=VERIFY)
 try:
     parent.get("/health")
-except httpx.ConnectError:
-    fail(f"Không nối được {SERVER}. Server đã chạy chưa? (uvicorn main:app --port 8000)")
+except httpx.ConnectError as e:
+    fail(f"Không nối được {SERVER}: {e}\n"
+         "        Server đã chạy chưa? Nếu là https thì đã đặt BEDUYAI_CA_FILE=certs/ca.crt chưa?")
 parent.post("/register", json={"email": PARENT_EMAIL, "password": PARENT_PASSWORD})
 r = parent.post("/login", json={"email": PARENT_EMAIL, "password": PARENT_PASSWORD})
 if r.status_code != 200:
@@ -100,7 +105,7 @@ ok(f"Có mã ghép đôi 8 ký tự, hạn {r.json()['expires_in_sec']} giây")
 
 # ---------------------------------------------------------------- agent
 step("2. Agent ghép đôi bằng mã")
-agent = httpx.Client(base_url=SERVER, timeout=10)
+agent = httpx.Client(base_url=SERVER, timeout=10, verify=VERIFY)
 r = agent.post("/enroll", json={"code": code, "device_id": DEVICE_ID})
 if r.status_code != 200:
     fail(f"Ghép đôi thất bại: {r.status_code} {r.text}")
@@ -159,7 +164,7 @@ else:
 
 # ---------------------------------------------------------------- lệnh khẩn
 step("5. Lệnh khẩn qua WebSocket: bố mẹ bấm 'khóa ngay'")
-with connect(f"{WS_SERVER}/ws/agent?device_id={DEVICE_ID}", additional_headers=auth) as ws:
+with connect(f"{WS_SERVER}/ws/agent?device_id={DEVICE_ID}", additional_headers=auth, ssl=SSL_CTX) as ws:
     time.sleep(0.3)  # chờ server ghi nhận đường dây
     t0 = time.perf_counter()
     r = parent.post(f"/devices/{DEVICE_ID}/commands", json={"type": "lock_now"})
@@ -182,7 +187,7 @@ r = parent.post(f"/devices/{DEVICE_ID}/commands", json={"type": "add_time", "min
 if r.status_code != 200 or r.json()["status"] != "pending":
     fail(f"Lệnh lúc máy tắt phải nằm chờ: {r.status_code} {r.text}")
 ok("Máy không nối: lệnh ở trạng thái pending")
-with connect(f"{WS_SERVER}/ws/agent?device_id={DEVICE_ID}", additional_headers=auth) as ws:
+with connect(f"{WS_SERVER}/ws/agent?device_id={DEVICE_ID}", additional_headers=auth, ssl=SSL_CTX) as ws:
     msg = json.loads(ws.recv(timeout=5))
     cmd = msg["command"]
     if cmd["command_id"] == lock_id:
