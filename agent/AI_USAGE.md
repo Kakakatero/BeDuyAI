@@ -1,10 +1,8 @@
 # AI_USAGE - phần của Trí (agent Windows, đo mạng)
 
-Bản nháp do Claude Code soạn ngày 04/12/2026 theo yêu cầu của Trí, để Trình gộp vào `AI_USAGE.md` chung của nhóm. Các chỗ [Trí điền] chỉ Trí xác nhận được và phải điền trước khi nộp.
-
 ## 1. Công cụ
 
-- Claude Code (Anthropic), model Claude Opus 5.5, chạy trên máy Windows của Trí, đọc và ghi trực tiếp trong repo.
+- Claude Code (Anthropic), model Claude Opus 5.5, chạy trên máy Windows của Trí
 - Dùng cho toàn bộ phần agent từ 11/2026 đến 12/2026.
 - Cả 8 commit của nhánh `agent` trên GitHub (từ `4a335f6` ngày 16/11 tới `b98f497` ngày 04/12) đều có dòng `Co-Authored-By: Claude`, tức là có AI viết cùng.
 
@@ -18,12 +16,12 @@ Bản nháp do Claude Code soạn ngày 04/12/2026 theo yêu cầu của Trí, �
 
 | Phần | AI làm | Trí làm |
 |---|---|---|
-| Code agent: `agent_service.py`, `dns_proxy.py`, `quota_manager.py`, `app_monitor.py`, `local_cache.py`, `offline_handler.py`, `websocket_client.py`, `tray_ui.py`, `templates/` | Viết code theo yêu cầu từng phase | [Trí điền]: phần tự viết hoặc tự sửa, phần đã đọc hiểu |
+| Code agent: `agent_service.py`, `dns_proxy.py`, `quota_manager.py`, `app_monitor.py`, `local_cache.py`, `offline_handler.py`, `websocket_client.py`, `tray_ui.py`, `templates/` | Viết code theo yêu cầu từng phase | Đọc hiểu quota_manager.py, dns_proxy.py, phần ghép đôi trong offline_handler.py. Tự chạy agent và ghép đôi với web |
 | Test: `test_rules.py`, `test_offline_handler.py`, `test_tls.py`, `test_wipe_data.py`, `test_private_data.py` (37 test) | Viết test; từ 04/12 viết test trước rồi mới viết code | Chạy test, đọc kết quả |
-| Script đo `measure_dns.py`, `measure_resources.py`, `measure_with_server.py` và CSV trong `docs/measurements/` | Viết script, chạy đo trên máy Trí, kiểm số liệu có hợp lý không | Cho phép chạy; [Trí điền]: đã xem lại số liệu chưa |
-| Tài liệu: `agent/README.md`, nháp M2, M6, file này | Soạn | [Trí điền]: đọc lại, sửa |
+| Script đo `measure_dns.py`, `measure_resources.py`, `measure_with_server.py` và CSV trong `docs/measurements/` | Viết script, chạy đo trên máy Trí, kiểm số liệu có hợp lý không | Cho phép chạy; Đã đọc 4 file .txt kết quả, đối chiếu số trong M2 với file đo |
+| Tài liệu: `agent/README.md`, nháp M2, M6, file này | Soạn | Đã đọc README mục 1–5, M2, M6 |
 | Rà soát: tiến độ GitHub, đối chiếu giao thức với server của Trình, tin nhắn cho Trình | Đề xuất, soạn sẵn | Quyết định gửi hay không |
-| Quyết định thiết kế | Đưa phương án, nêu được mất | Nhóm chọn fail-closed khi mất mạng. Khi Tray UI bị tắt: Trí chưa chọn, AI tạm chọn "ngừng ghi hoạt động, vẫn chặn". [Trí xác nhận] |
+| Quyết định thiết kế | Đưa phương án, nêu được mất | Nhóm chọn fail-closed khi mất mạng. Khi Tray UI bị tắt: AI đề xuất "ngừng ghi hoạt động, vẫn chặn", Trí đồng ý vì nếu agent dừng hẳn thì trẻ chỉ cần tắt Tray UI là thoát luật |
 
 ## 4. Kiểm chứng phần AI viết
 
@@ -38,7 +36,7 @@ Bản nháp do Claude Code soạn ngày 04/12/2026 theo yêu cầu của Trí, �
 - Lần đo CPU/RAM đầu tiên ra 0% CPU và 4 MB RAM vì script đo nhầm `python.exe` của venv (chỉ là trình khởi chạy). Số vô lý nên phát hiện ngay; script đã được sửa để đo tiến trình con, rồi đo lại.
 - Ở lần chạy thử đo policy, script sửa policy ngay sau heartbeat nên lần nào cũng rơi vào trường hợp tệ nhất (~60 giây). Đã thêm chờ ngẫu nhiên 0-60 giây trước mỗi lần sửa.
 - Chạy với web thật mới thấy `applied_version` trên web trễ 1 heartbeat; lỗi đã sửa ở `2b0eb9c`.
-- [Trí điền]: các lỗi khác gặp trong phase 1-3.
+- gặp lỗi 422 thì để nguyên cả lô trong hàng đợi và lần sau gửi lại y hệt. Chỉ cần 1 sự kiện sai dạng là lần nào cũng 422, hàng đợi kẹt, không sự kiện nào sau nó lên được server. Sửa cùng ngày ở `95966fe`: gặp 422 thì chia đôi lô để tìm đúng sự kiện sai, chỉ bỏ sự kiện đó.
 
 ## 6. Phần chưa kiểm chứng
 
@@ -46,8 +44,3 @@ Bản nháp do Claude Code soạn ngày 04/12/2026 theo yêu cầu của Trí, �
 - Chưa cài thành Windows Service trên máy Windows sạch.
 - Chưa có test F2 (tập 50 miền bị chặn, 20 miền giáo dục).
 - Các mục còn lại ở phần "Giới hạn hiện tại" của `agent/README.md`.
-
-## 7. Trí tự xác nhận
-
-- [Trí điền] Những phần tự giải thích được mà không cần nhìn tài liệu (vd: ghép đôi và token, chữ ký HMAC, DNS proxy trả NXDOMAIN và CNAME cho SafeSearch, đếm giờ bằng monotonic, lệnh khẩn qua WebSocket, TLS chỉ tin CA của nhóm).
-- [Trí điền] Những phần còn phải học thêm trước buổi vấn đáp.
