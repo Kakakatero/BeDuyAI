@@ -826,16 +826,38 @@ class EventBatch(BaseModel):
     device_id: str
     events: list[AgentEvent] = Field(max_length=100)
 
+def ts_epoch(ts):
+    """Đổi ts dạng ISO (vd 2026-12-04T08:00:00Z) sang số giây; sai định dạng thì None."""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+
+
 @app.post("/agent/events")
 def agent_events(batch: EventBatch, request: Request):
     token_device, owner_id = device_auth(request)
     # Máy chỉ được ghi sự kiện của chính nó
     if batch.device_id != token_device or any(e.device_id != token_device for e in batch.events):
         raise HTTPException(status_code=403, detail="Sự kiện không thuộc thiết bị của token này")
-    stored = 0
+    stored = dropped = 0
     with db() as conn:  # cả lô là một giao dịch: lưu hết hoặc không lưu gì
         touch_device(conn, token_device)
+        # Bố mẹ đã bấm "xóa dữ liệu của con" mà agent chưa báo xóa xong bộ đệm:
+        # bỏ sự kiện cũ hơn lúc bấm, để dữ liệu đã xóa không "sống lại".
+        # Agent báo 'applied' thì ngừng lọc, để trẻ không lùi đồng hồ mà giấu được sự kiện mới.
+        wipe_at = conn.execute(
+            "SELECT MAX(created_at) AS t FROM commands "
+            "WHERE device_id = ? AND type = 'wipe_data' AND status != 'applied'",
+            (token_device,),
+        ).fetchone()["t"]
         for e in batch.events:
+            if wipe_at is not None:
+                t = ts_epoch(e.ts)
+                if t is None or t < wipe_at:
+                    dropped += 1
+                    continue
             key = hashlib.sha256(f"{token_device}:{e.event_id}".encode()).hexdigest()
             cur = conn.execute(
                 "INSERT OR IGNORE INTO events "
@@ -846,7 +868,7 @@ def agent_events(batch: EventBatch, request: Request):
             )
             stored += cur.rowcount
     return {"received": len(batch.events), "stored": stored,
-            "duplicate": len(batch.events) - stored}
+            "duplicate": len(batch.events) - stored - dropped, "dropped": dropped}
 ### Nhận sự kiện theo lô - End
 
 ### Ghi lại lần cuối thấy thiết bị (nhịp tim)

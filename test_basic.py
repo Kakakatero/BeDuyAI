@@ -322,7 +322,7 @@ def test_agent_events_batch_is_stored():
     parent, tok = enroll_with_parent("ev1@test.com", "ev-dev1")
     r = post_batch(tok, "ev-dev1", make_events("ev-dev1", 3))
     assert r.status_code == 200
-    assert r.json() == {"received": 3, "stored": 3, "duplicate": 0}
+    assert r.json() == {"received": 3, "stored": 3, "duplicate": 0, "dropped": 0}
     assert len(stored_for(parent, "ev-dev1")) == 3
 
 
@@ -331,7 +331,7 @@ def test_agent_events_resend_is_not_counted_twice():
     batch = make_events("ev-dev2", 3)
     post_batch(tok, "ev-dev2", batch)
     r = post_batch(tok, "ev-dev2", batch)  # mất mạng nên gửi lại cả lô
-    assert r.json() == {"received": 3, "stored": 0, "duplicate": 3}
+    assert r.json() == {"received": 3, "stored": 0, "duplicate": 3, "dropped": 0}
     assert len(stored_for(parent, "ev-dev2")) == 3
 
 
@@ -847,3 +847,37 @@ def test_cookies_secure_when_https_enabled(monkeypatch):
     cookies = login_cookies("csrf3@test.com")
     assert "secure" in cookies["session"]
     assert "secure" in cookies["csrf_token"]
+
+# ---------- Sự kiện cũ không "sống lại" sau khi xóa ----------
+
+def agent_batch(tok, device_id, items):
+    events = [
+        {"event_id": eid, "ts": ts, "device_id": device_id, "type": "app_start",
+         "subject": "notepad.exe", "duration_sec": 0, "policy_id": "1"}
+        for eid, ts in items
+    ]
+    return TestClient(app).post(
+        "/agent/events", json={"device_id": device_id, "events": events}, headers=bearer(tok)
+    )
+
+
+def test_old_events_dropped_until_agent_confirms_wipe():
+    parent, tok = enroll_with_parent("wd1@test.com", "wd-dev1")
+    before = iso(time.time() - 60)  # sự kiện nằm trong hàng đợi từ trước khi xóa
+    assert parent.delete("/events").json()["agents_pending"] == ["wd-dev1"]
+    after = iso(time.time() + 60)   # sự kiện mới, sau khi xóa
+
+    r = agent_batch(tok, "wd-dev1", [("cu-1", before), ("moi-1", after)])
+    assert r.json() == {"received": 2, "stored": 1, "duplicate": 0, "dropped": 1}
+    assert count_events("wd-dev1") == 1
+
+    # Agent nhận lệnh xóa và báo đã xóa xong bộ đệm
+    with TestClient(app).websocket_connect(ws_url("wd-dev1"), headers=bearer(tok)) as ws:
+        cid = ws.receive_json()["command"]["command_id"]
+        ws.send_json({"command_id": cid, "status": "applied"})
+        assert wait_until(lambda: command_status(cid) == "applied")
+
+    # Từ giờ không lọc nữa: lùi đồng hồ không giấu được sự kiện
+    r = agent_batch(tok, "wd-dev1", [("cu-2", before)])
+    assert r.json()["stored"] == 1
+    assert r.json()["dropped"] == 0
