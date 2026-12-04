@@ -7,4 +7,5 @@ beduyai-agent/
 beduyai-duy/
 .DS_Store
 lich-su-commit.txt
-.envcerts/
+.env
+certs/
