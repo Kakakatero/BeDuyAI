@@ -35,6 +35,8 @@ class LocalCache:
         # cùng dùng 1 kết nối -> tự khóa bằng self._lock.
         self._db = sqlite3.connect(str(db_path), check_same_thread=False)
         self._lock = threading.Lock()
+        # Xóa = ghi đè bằng số 0: mặc định SQLite chỉ đánh dấu trang là trống, chữ cũ vẫn đọc được trong file
+        self._db.execute("PRAGMA secure_delete = ON")
         with self._lock, self._db:
             self._db.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)")
             self._db.execute(
@@ -126,6 +128,17 @@ class LocalCache:
             self._db.execute(
                 "DELETE FROM events WHERE sent IN (1, 2) AND json_extract(body, '$.ts') < ?", (cutoff,)
             )
+
+    def wipe_activity(self):
+        """Lệnh wipe_data của bố mẹ: xóa HẾT sự kiện (kể cả chưa gửi) và log DNS. Trả về (số sự kiện, số dòng DNS).
+
+        Xóa cả sự kiện chưa gửi: nếu giữ, lúc có mạng lại agent gửi lên và dữ liệu cũ quay về server.
+        Giữ bảng kv (policy, token, bộ đếm quota): xóa bộ đếm thì trẻ được dùng lại từ đầu ngày.
+        """
+        with self._lock, self._db:
+            events = self._db.execute("DELETE FROM events").rowcount
+            dns_rows = self._db.execute("DELETE FROM dns_log").rowcount
+        return events, dns_rows
 
     def close(self):
         with self._lock:

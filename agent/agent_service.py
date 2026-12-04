@@ -335,6 +335,11 @@ class Agent:
             detail = f"đã cộng {minutes} phút"
             if not in_schedule(self.policy, datetime.now()):
                 detail += " nhưng đang ngoài khung giờ được dùng nên máy vẫn khóa"
+        elif command.get("type") == "wipe_data":
+            # Bố mẹ bấm "Xóa dữ liệu của con" trên web: server đã xóa phần của server, agent xóa bộ đệm trên máy
+            events, dns_rows = self.cache.wipe_activity()
+            self.notify("Bố mẹ vừa xóa lịch sử dùng máy (sự kiện, nhật ký DNS) trên máy này.")
+            detail = f"đã xóa {events} sự kiện và {dns_rows} dòng nhật ký DNS trên máy"
         else:
             raise ValueError(f"không hỗ trợ lệnh {command.get('type')!r}")
         self.cache.set("done_commands", (done + [command["command_id"]])[-200:])

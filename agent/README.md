@@ -121,6 +121,8 @@ python -m pytest -v
 
 - `test_rules.py` (19 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn, idle, máy ngủ, lùi đồng hồ, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
 - `test_offline_handler.py` (4 test): gửi sự kiện theo lô, 1 sự kiện sai (422) không làm kẹt hàng đợi, mất mạng vẫn giữ hàng đợi.
+- `test_tls.py` (6 test): chỉ tin CA của nhóm; từ chối chứng chỉ do CA lạ ký, sai IP, hết hạn; server giả không nhận được mã ghép đôi hay token.
+- `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
 
 Trẻ xin thêm giờ: chuột phải biểu tượng khay → **Xin thêm giờ**. Agent ghi sự kiện `unlock_request` (mỗi 5 phút tối đa 1 lần), heartbeat kế tiếp gửi lên, bố mẹ thấy ở trang Yêu cầu trên web.
 
@@ -274,6 +276,7 @@ Server gửi xuống, ký HMAC giống policy (`signature = HMAC-SHA256(BEDUYAI_
 ```json
 {"command": {"command_id": "c-17", "type": "lock_now"}, "signature": "<hex>"}
 {"command": {"command_id": "c-18", "type": "add_time", "minutes": 15}, "signature": "<hex>"}
+{"command": {"command_id": "c-19", "type": "wipe_data"}, "signature": "<hex>"}
 ```
 
 Mỗi lệnh agent trả lời 2 tin nhắn:
@@ -286,6 +289,7 @@ Mỗi lệnh agent trả lời 2 tin nhắn:
 - `status`: `processing` (đang xử lý) rồi `applied` (đã áp dụng) hoặc `failed` (thất bại; `detail` ghi lý do: sai chữ ký, lệnh lạ, `minutes` ngoài 1-240).
 - `command_id` phải duy nhất. Agent nhớ 200 lệnh gần nhất: nhận lại lệnh cũ thì trả `applied` + "lệnh này đã áp dụng trước đó", không cộng giờ 2 lần. Vì vậy server nên gửi lại các lệnh chưa nhận được `applied`/`failed` khi agent kết nối lại.
 - `lock_now`: khóa tới khi bố mẹ gửi `add_time` hoặc sang ngày mới. `add_time`: cộng giờ cho hôm nay và mở khóa nếu đang bị bố mẹ khóa; nếu đang ngoài khung giờ thì máy vẫn khóa (`detail` báo rõ).
+- `wipe_data` (server gửi khi bố mẹ bấm "Xóa dữ liệu của con", `DELETE /events`): xóa hết sự kiện (kể cả chưa gửi, để dữ liệu cũ không quay lại server khi có mạng) và log DNS trong `agent_cache.db`, ghi đè bằng 0 (`PRAGMA secure_delete`). Giữ policy, token, bộ đếm quota (xóa bộ đếm thì trẻ được dùng lại từ đầu ngày). Báo trẻ trên Tray UI; `detail` ghi số dòng đã xóa. Máy tắt lúc bấm thì server giữ lệnh, nối lại mới xóa.
 
 ## 7. Khi mất mạng (nhóm chọn fail-closed)
 
