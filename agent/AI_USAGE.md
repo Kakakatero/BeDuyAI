@@ -42,5 +42,5 @@
 
 - Chưa chạy với server https/wss thật trên máy của Trình: TLS mới thử bằng server giả trong test.
 - Chưa cài thành Windows Service trên máy Windows sạch.
-- Chưa có test F2 (tập 50 miền bị chặn, 20 miền giáo dục).
+- F2 mới đo bằng tập thử tự soạn (`measure_f2.py`), chưa có phụ lục tập thử chính thức của đề.
 - Các mục còn lại ở phần "Giới hạn hiện tại" của `agent/README.md`.

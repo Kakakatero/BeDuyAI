@@ -125,13 +125,14 @@ python -m pytest -v
 - `test_private_data.py` (4 test): bản cũ chuyển `agent_cache.db` vào `private\` mà không mất token; `wipe_data` xóa cả `agent.log` và log các ngày trước; Tray UI tắt thì không ghi trang web / app trẻ dùng nhưng vẫn chặn và báo `blocked_app`.
 - `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
 
-Đo hiệu năng và chịu lỗi (M4, M5). Mỗi script ghi CSV thô + file `.txt` (điều kiện đo, bảng p50/p95) vào `docs/measurements/`; cách đo ghi ở đầu mỗi file:
+Đo hiệu năng, độ chính xác và chịu lỗi (F1, F2, M4, M5). Mỗi script ghi CSV thô + file `.txt` (điều kiện đo, bảng p50/p95) vào `docs/measurements/`; cách đo ghi ở đầu mỗi file:
 
 | Script | Đo gì | Thời gian |
 |---|---|---|
 | `python measure_dns.py` | Độ trễ DNS hỏi thẳng 8.8.8.8 / qua proxy của agent / miền bị chặn (100 + 100 + 50 mẫu) | ~1 phút |
 | `python measure_resources.py` | CPU, RAM của agent lúc rảnh và lúc có tải DNS (60 + 60 mẫu) | ~2 phút |
 | `python measure_quota_accuracy.py [số phút]` | Sai số đếm giờ (F1: không quá ±30 giây/giờ): agent thật đếm, so với đồng hồ của script mỗi phút; script giữ máy không ngủ | 60 phút |
+| `python measure_f2.py` | F2: chặn được bao nhiêu trong tập 50 miền (đề: ≥ 95%), có chặn nhầm miền nào trong 20 miền giáo dục không (đề: 0); hỏi qua proxy của agent và hỏi thẳng 8.8.8.8 để biết miền có tồn tại | ~1 phút |
 | `python measure_with_server.py <thư mục server>` | Chạy server của Trình + agent thật trên máy này: độ trễ `lock_now`, `add_time`, policy (30 mẫu mỗi loại), `wipe_data`; M5: tắt server 20 giây, tắt agent đột ngột | ~35 phút |
 
 `measure_with_server.py` cần các gói của server (`pip install -r requirements.txt` trong thư mục server, có `websockets` cho WebSocket). Server chạy `http://127.0.0.1` nên số đo không gồm độ trễ mạng LAN và TLS.
