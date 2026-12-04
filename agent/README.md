@@ -131,6 +131,7 @@ python -m pytest -v
 |---|---|---|
 | `python measure_dns.py` | Độ trễ DNS hỏi thẳng 8.8.8.8 / qua proxy của agent / miền bị chặn (100 + 100 + 50 mẫu) | ~1 phút |
 | `python measure_resources.py` | CPU, RAM của agent lúc rảnh và lúc có tải DNS (60 + 60 mẫu) | ~2 phút |
+| `python measure_quota_accuracy.py [số phút]` | Sai số đếm giờ (F1: không quá ±30 giây/giờ): agent thật đếm, so với đồng hồ của script mỗi phút; script giữ máy không ngủ | 60 phút |
 | `python measure_with_server.py <thư mục server>` | Chạy server của Trình + agent thật trên máy này: độ trễ `lock_now`, `add_time`, policy (30 mẫu mỗi loại), `wipe_data`; M5: tắt server 20 giây, tắt agent đột ngột | ~35 phút |
 
 `measure_with_server.py` cần các gói của server (`pip install -r requirements.txt` trong thư mục server, có `websockets` cho WebSocket). Server chạy `http://127.0.0.1` nên số đo không gồm độ trễ mạng LAN và TLS.
