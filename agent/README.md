@@ -1,0 +1,321 @@
+# BeDuyAI Agent (Windows)
+
+Phần chạy trên máy của trẻ. Người phụ trách: **Trí**. Server FastAPI: Trình. Dashboard: Duy.
+
+```
+Trình duyệt ──DNS/UDP 53──► dns_proxy (127.0.0.1:53, [::1]:53) ──► 8.8.8.8:53
+                                   │ chặn → NXDOMAIN
+agent_service.py (SYSTEM) ──HTTP GET /agent/policy + POST /agent/events mỗi 60s──► Server FastAPI
+        │                 ◄══ WebSocket /ws/agent (luôn mở, server đẩy lệnh khẩn) ══
+        ▲  HTTP 127.0.0.1:47800 /status (token cục bộ)
+tray_ui.py (quyền user của trẻ) ─ biểu tượng khay + popup HTML/CSS
+```
+
+| File | Việc | Mạng |
+|---|---|---|
+| `agent_service.py` | Windows Service: heartbeat, áp policy, đếm giờ, quét app, API nội bộ cho Tray | HTTP(S)/TCP, loopback |
+| `dns_proxy.py` | Chặn miền (cả miền con), SafeSearch bằng CNAME, ghi log mọi truy vấn, chuyển tiếp miền hợp lệ | DNS/UDP 53 |
+| `app_monitor.py` | Liệt kê tiến trình (psutil), SHA-256 file exe, đóng app bị chặn | không |
+| `quota_manager.py` | Đếm giờ bằng `time.monotonic()`, nhắc 10/5/1 phút, ân hạn 60 giây, lịch 7×48 | không |
+| `local_cache.py` | SQLite: policy đã lưu, hàng đợi event (event_id không trùng), log DNS; tự xóa sau 90 ngày | không |
+| `offline_handler.py` | Gọi server, biết đang online/offline, gửi bù event theo lô 100 (chống trùng bằng `event_id`) | HTTP(S)/TCP |
+| `websocket_client.py` | Nhận lệnh khẩn (khóa ngay, cộng giờ), trả lời processing/applied/failed, tự kết nối lại | WebSocket/TCP |
+| `tray_ui.py` + `templates/` | Biểu tượng khay, thông báo, popup HTML + CSS thuần | HTTP tới 127.0.0.1 |
+| `blocked_domains.json` | 232 miền, 6 nhóm | |
+| `config.json` | Cấu hình (giải thích ở dưới) | |
+
+## 1. Cài đặt
+
+Cần Windows 10/11 và Python 3.11 trở lên. Khi cài Python, chọn **Install for all users** để service (chạy dưới SYSTEM) dùng được.
+
+```bash
+cd agent
+pip install -r requirements.txt
+```
+
+## 2. Cấu hình
+
+`config.json`:
+
+| Khóa | Ý nghĩa |
+|---|---|
+| `server_url` | Địa chỉ server của Trình. Cùng máy: `http://127.0.0.1:8000`. Máy khác trong LAN: dùng IP LAN của máy server, vd `https://192.168.1.10:8443` |
+| `server_ca_file` | File chứng chỉ CA tự ký của nhóm (`ca.crt`, Trình gửi; file công khai, không phải khóa bí mật). Đường dẫn tương đối tính từ thư mục agent. Có giá trị thì agent **chỉ** tin chứng chỉ do CA này cấp (pinning) |
+| `device_id` | Tên máy này, gửi lên server lúc ghép đôi (mỗi máy 1 tên, trùng thì server trả 409) |
+| `heartbeat_interval` | Số giây giữa 2 lần GET /agent/policy (đề yêu cầu policy có hiệu lực ≤ 60 giây) |
+| `dns_upstream` | DNS thật để chuyển tiếp miền hợp lệ |
+| `dns_port` | Cổng DNS proxy, mặc định 53 |
+| `local_api_port` | Cổng API nội bộ giữa Service và Tray UI (chỉ nghe 127.0.0.1) |
+| `data_dir` | Nơi lưu `agent_cache.db`, `agent.log`, `local_token` |
+| `default_policy` | Policy dùng khi chưa từng nhận policy từ server (mặc định 6-11 tuổi: chặn cả 6 nhóm, 60/120 phút) |
+
+Thông tin bí mật **không** ghi vào file code, mà đặt bằng biến môi trường:
+
+| Biến | Ý nghĩa |
+|---|---|
+| `BEDUYAI_POLICY_KEY` | Khóa bí mật dùng chung với server để kiểm tra chữ ký HMAC của policy. Không có thì agent từ chối mọi policy mới |
+| `BEDUYAI_DATA_DIR` | (Tùy chọn) đổi thư mục dữ liệu, tiện khi thử nghiệm |
+
+Token thiết bị **không** đặt bằng tay: agent tự lấy khi ghép đôi và lưu trong bảng `kv` của `agent_cache.db`.
+
+## 3. Chạy thử (chế độ console, không cần cài service)
+
+Ghép đôi (1 lần): bố mẹ đăng nhập web, tạo mã ghép đôi 8 ký tự (sống 10 phút), rồi trên máy trẻ:
+
+```bash
+set BEDUYAI_POLICY_KEY=khoa-bi-mat-chung-voi-server
+python agent_service.py pair K7M2QX4P
+```
+
+Cửa sổ 1 — agent:
+
+```bash
+set BEDUYAI_POLICY_KEY=khoa-bi-mat-chung-voi-server
+python agent_service.py console
+```
+
+Cửa sổ 2 — Tray UI:
+
+```bash
+python tray_ui.py
+```
+
+Cửa sổ 3 — thử DNS proxy:
+
+```bash
+nslookup facebook.com 127.0.0.1
+```
+
+Kết quả mong đợi: `Non-existent domain` (bị chặn). Còn `nslookup wikipedia.org 127.0.0.1` trả về địa chỉ IP.
+Muốn thử riêng DNS proxy mà không cần server: `python dns_proxy.py`.
+
+Thử SafeSearch:
+
+```bash
+nslookup www.google.com 127.0.0.1
+```
+
+Kết quả mong đợi: `Name: forcesafesearch.google.com`, `Aliases: www.google.com` (CNAME sang bản an toàn).
+`mail.google.com` thì không bị đổi. YouTube chỉ bị ép chế độ hạn chế khi nhóm `streaming` **không** bị chặn (nếu bị chặn thì NXDOMAIN luôn).
+
+Xem log truy vấn DNS (cần cài `sqlite3`, hoặc mở file bằng DB Browser for SQLite):
+
+```bash
+sqlite3 C:\ProgramData\BeDuyAI\agent_cache.db "SELECT * FROM dns_log ORDER BY ts DESC LIMIT 20"
+```
+
+Thử chặn app đã đổi tên (câu hỏi vấn đáp "đổi notepad.exe thành game.exe"):
+
+1. Lấy SHA-256 của file: `certutil -hashfile C:\Windows\System32\PING.EXE SHA256`.
+2. Cho vào policy: `"blocked_apps": [{"name": "pinggame.exe", "sha256": "<mã vừa lấy>", "label": "Ping Game"}]`.
+3. Chép `PING.EXE` ra Desktop, đổi tên thành `game.exe`, chạy `game.exe -n 60 127.0.0.1`.
+4. Trong ~2 giây tiến trình bị đóng, Tray UI báo "đã đổi tên thành game.exe nhưng vẫn nhận ra nhờ mã SHA-256".
+   `ping.exe` gốc trong `C:\Windows` vẫn chạy bình thường (agent không đụng tới thư mục Windows).
+
+Kiểm thử tự động (không cần server, không cần quyền admin, cần `pip install pytest`):
+
+```bash
+cd agent
+python -m pytest -v
+```
+
+- `test_rules.py` (19 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn, idle, máy ngủ, lùi đồng hồ, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
+- `test_offline_handler.py` (4 test): gửi sự kiện theo lô, 1 sự kiện sai (422) không làm kẹt hàng đợi, mất mạng vẫn giữ hàng đợi.
+- `test_tls.py` (6 test): chỉ tin CA của nhóm; từ chối chứng chỉ do CA lạ ký, sai IP, hết hạn; server giả không nhận được mã ghép đôi hay token.
+- `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
+
+Trẻ xin thêm giờ: chuột phải biểu tượng khay → **Xin thêm giờ**. Agent ghi sự kiện `unlock_request` (mỗi 5 phút tối đa 1 lần), heartbeat kế tiếp gửi lên, bố mẹ thấy ở trang Yêu cầu trên web.
+
+## 4. Cho Windows dùng DNS proxy
+
+Mặc định Windows hỏi DNS của router. Phải đổi DNS của card mạng sang proxy (cửa sổ **Administrator**, thay `Wi-Fi` bằng tên card, xem bằng `netsh interface show interface`):
+
+```bash
+netsh interface ipv4 set dnsservers name="Wi-Fi" source=static address=127.0.0.1 validate=no
+```
+
+```bash
+netsh interface ipv6 set dnsservers name="Wi-Fi" source=static address=::1 validate=no
+```
+
+Phải đặt cả IPv6: nếu card mạng còn DNS IPv6 của router, Windows có thể hỏi qua đó và đi vòng proxy.
+Sau khi đổi luật, xóa cache DNS của Windows để thấy kết quả ngay: `ipconfig /flushdns`.
+
+Trả lại như cũ:
+
+```bash
+netsh interface ipv4 set dnsservers name="Wi-Fi" source=dhcp
+```
+
+```bash
+netsh interface ipv6 set dnsservers name="Wi-Fi" source=dhcp
+```
+
+Bắt gói bằng Wireshark: gói giữa trình duyệt và proxy đi trên loopback, cần chọn card **Adapter for loopback traffic capture** (có khi cài Npcap). Gói proxy gửi tới 8.8.8.8 thì bắt trên card Wi-Fi/Ethernet, lọc `udp.port == 53`.
+
+## 5. Cài thành Windows Service (cửa sổ Administrator)
+
+```bash
+pywin32_postinstall -install
+```
+
+```bash
+python agent_service.py install
+```
+
+Đặt biến môi trường riêng cho service (service không đọc biến `set` ở cửa sổ dòng lệnh):
+
+```bash
+reg add HKLM\SYSTEM\CurrentControlSet\Services\BeDuyAIAgent /v Environment /t REG_MULTI_SZ /d "BEDUYAI_POLICY_KEY=khoa-bi-mat" /f
+```
+
+Tự khởi động lại khi bị tắt (Service Recovery Options của SCM), và tự chạy khi bật máy:
+
+```bash
+sc failure BeDuyAIAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000
+```
+
+```bash
+sc config BeDuyAIAgent start= auto
+```
+
+```bash
+python agent_service.py start
+```
+
+Chỉ SYSTEM và Administrators được ghi thư mục dữ liệu, tài khoản thường (trẻ) chỉ được đọc (SID dùng được trên mọi ngôn ngữ Windows):
+
+```bash
+icacls C:\ProgramData\BeDuyAI /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX
+```
+
+Tray UI: tạo shortcut tới `pythonw tray_ui.py` trong thư mục Startup của tài khoản trẻ (`Win+R` → `shell:startup`).
+Tài khoản của trẻ **không** được thuộc nhóm Administrators.
+
+Log: `C:\ProgramData\BeDuyAI\agent.log`. Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`.
+
+## 6. Hợp đồng dữ liệu với server (đã chạy thử với server của Trình ngày 22/11)
+
+Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đường `/policy`, `/events` (không có `/agent`) là của web bố mẹ, dùng cookie.
+
+### Trả lời các câu Trình hỏi
+
+1. **Khóa HMAC:** đúng, server và agent dùng chung 1 khóa trong biến môi trường `BEDUYAI_POLICY_KEY`. Trình tạo khóa (`secrets.token_hex(32)`), gửi riêng cho Trí, không đưa lên Git. Chạy service thì đặt khóa bằng `reg add` ở mục 5.
+   Giới hạn: khóa nằm trên máy trẻ; ai đọc được khóa thì tự ký được policy giả. Sau này nên đổi sang chữ ký khóa công khai (Ed25519: server giữ khóa bí mật, agent chỉ có khóa công khai).
+2. **`event_id`:** đồng ý không lưu thành trường thứ 8 của sự kiện. Nhưng `event_id` phải là mã của **từng sự kiện**, không phải của cả lô: lô gửi lại có thể khác lô cũ (đã thêm sự kiện mới) nên server phải nhận ra từng sự kiện đã lưu. Server hiện băm `device_id:event_id` thành `event_hash` là đúng ý này.
+3. **Lưu token ở đâu:** bảng `kv` trong `agent_cache.db` (khóa `device_tokens`), đúng như Trình đề xuất. Mỗi lần refresh agent lưu **cả hai** token mới.
+4. **`child_id` = `null`:** chấp nhận tới khi server có tính năng gắn bé với thiết bị.
+5. **Lệnh khẩn dưới 5 giây:** có cần. Agent đã có WebSocket (`websocket_client.py`), dùng đúng gói lệnh và `check_command` mô tả ở dưới; chỉ chờ server có `/ws/agent`.
+6. **`policy_id`** = `policy_version` dạng chuỗi; `duration_sec` của app: `app_stop` mang tổng số giây của lần chạy đó.
+
+### Luồng token
+
+1. `python agent_service.py pair <mã>` gọi `POST /enroll {"code", "device_id"}` (không cần token) → lưu cặp `access_token` (15 phút) + `refresh_token` (30 ngày, dùng 1 lần).
+2. Mọi request `/agent/...` gửi header `Authorization: Bearer <access_token>`.
+3. Server trả **401** → agent gọi `POST /token/refresh {"refresh_token"}`, lưu cặp mới, gửi lại request đúng 1 lần.
+4. `/token/refresh` cũng trả 401 (hết 30 ngày hoặc máy bị bố mẹ gỡ) → agent xóa token, ghi log "phải ghép đôi lại", vẫn chạy bằng policy đã lưu (fail-closed).
+
+| Mã | Ở đâu | Agent làm gì |
+|---|---|---|
+| 400 | `/enroll` | báo "mã sai, hết hạn hoặc đã dùng" |
+| 409 | `/enroll` | báo "`device_id` đã ghép đôi rồi" |
+| 401 | `/agent/*` | refresh rồi thử lại 1 lần |
+| 403 | `/agent/*` | lỗi cấu hình (`device_id` không khớp token): ghi log, sự kiện vẫn nằm trong hàng đợi |
+| 422 | `/agent/events` | có sự kiện sai dạng: chia đôi lô gửi lại để tìm đúng sự kiện sai, đánh dấu nó "bị từ chối" (không gửi lại), các sự kiện khác vẫn lên server |
+| mất mạng / 5xx | mọi nơi | giữ hàng đợi, thử lại ở heartbeat sau |
+
+**Heartbeat** — `GET /agent/policy?device_id=win-01&applied_version=3`, header `Authorization: Bearer <access_token>`. Server trả:
+
+```json
+{
+  "policy": {
+    "policy_version": 4,
+    "child_id": "an",
+    "quota_minutes": {"weekday": 90, "weekend": 150},
+    "schedule": null,
+    "blocked_categories": ["social", "game", "adult", "gambling", "shopping", "streaming"],
+    "extra_blocked_domains": ["example.org"],
+    "allowed_domains": [],
+    "safesearch": true,
+    "blocked_apps": [{"name": "robloxplayerbeta.exe", "sha256": null, "label": "Roblox"}],
+    "allowed_apps": [{"sha256": "<64 ký tự hex>", "label": "Máy tính bỏ túi"}]
+  },
+  "signature": "<hex>"
+}
+```
+
+- `blocked_apps`: chặn nếu khớp **tên** hoặc **SHA-256** (một trong hai). `allowed_apps`: chỉ theo SHA-256 (cho phép theo tên thì đổi tên là lọt), ưu tiên hơn `blocked_apps`.
+- `safesearch`: thiếu khóa này thì agent coi như `true`.
+
+- `signature = HMAC-SHA256(BEDUYAI_POLICY_KEY, json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))`.
+- Agent chỉ áp dụng khi `policy_version` **lớn hơn** bản đang có và chữ ký đúng.
+- `schedule`: `null` hoặc 7 chuỗi (Thứ 2 → Chủ nhật), mỗi chuỗi 48 ký tự `1`/`0` (ô 30 phút).
+- `applied_version` cho server biết agent đang áp dụng bản nào (dùng để đo độ trễ policy).
+
+**Gửi event** — `POST /agent/events`, header `Authorization: Bearer <access_token>`. Gửi sau mỗi heartbeat thành công, mỗi lô tối đa 100 event (cũ nhất trước). Mỗi event đúng 7 trường của đề + `event_id`:
+
+```json
+{"device_id": "win-01", "events": [
+  {"event_id": "uuid4", "ts": "2026-11-13T07:00:00+00:00", "device_id": "win-01", "child_id": "an",
+   "type": "blocked_domain", "subject": "facebook.com", "duration_sec": 0, "policy_id": "4"}
+]}
+```
+
+- Server trả 200 + JSON (vd `{"received": 100, "stored": 98, "duplicate": 2}`). Agent chỉ đánh dấu "đã gửi" khi nhận 200.
+- Server lưu cả lô hoặc không lưu gì, nên 1 sự kiện sai dạng làm cả lô bị 422. Nếu cứ gửi lại y nguyên thì hàng đợi kẹt mãi.
+  Agent chia đôi lô và gửi từng nửa cho tới khi còn đúng sự kiện sai, ghi log kèm lý do server trả về,
+  rồi đánh dấu nó `sent = 2` trong bảng `events` (giữ lại để xem, tự xóa sau 90 ngày). 1 sự kiện sai trong lô 100 tốn thêm khoảng 14 request, chỉ 1 lần.
+- Server nhớ `event_id` theo từng thiết bị, gặp trùng thì bỏ qua (không báo lỗi): nếu câu trả lời bị mất trên đường về, agent gửi lại cả lô.
+- Event do lệnh khẩn sinh ra: `locked` với subject `parent`; `override_granted` với subject `add_time`, `duration_sec` = số giây được cộng.
+
+**Lệnh khẩn** — WebSocket `ws://<server>/ws/agent?device_id=win-01` (`wss://` nếu server dùng https), header `Authorization: Bearer <token>`.
+FastAPI: `@app.websocket("/ws/agent")`. Phải cài `pip install "uvicorn[standard]"`: uvicorn trần không có thư viện WebSocket nên trả 404 cho mọi kết nối WebSocket.
+
+Server gửi xuống, ký HMAC giống policy (`signature = HMAC-SHA256(BEDUYAI_POLICY_KEY, canonical JSON của command)`):
+
+```json
+{"command": {"command_id": "c-17", "type": "lock_now"}, "signature": "<hex>"}
+{"command": {"command_id": "c-18", "type": "add_time", "minutes": 15}, "signature": "<hex>"}
+{"command": {"command_id": "c-19", "type": "wipe_data"}, "signature": "<hex>"}
+```
+
+Mỗi lệnh agent trả lời 2 tin nhắn:
+
+```json
+{"command_id": "c-17", "status": "processing", "detail": ""}
+{"command_id": "c-17", "status": "applied", "detail": "đã khóa máy"}
+```
+
+- `status`: `processing` (đang xử lý) rồi `applied` (đã áp dụng) hoặc `failed` (thất bại; `detail` ghi lý do: sai chữ ký, lệnh lạ, `minutes` ngoài 1-240).
+- `command_id` phải duy nhất. Agent nhớ 200 lệnh gần nhất: nhận lại lệnh cũ thì trả `applied` + "lệnh này đã áp dụng trước đó", không cộng giờ 2 lần. Vì vậy server nên gửi lại các lệnh chưa nhận được `applied`/`failed` khi agent kết nối lại.
+- `lock_now`: khóa tới khi bố mẹ gửi `add_time` hoặc sang ngày mới. `add_time`: cộng giờ cho hôm nay và mở khóa nếu đang bị bố mẹ khóa; nếu đang ngoài khung giờ thì máy vẫn khóa (`detail` báo rõ).
+- `wipe_data` (server gửi khi bố mẹ bấm "Xóa dữ liệu của con", `DELETE /events`): xóa hết sự kiện (kể cả chưa gửi, để dữ liệu cũ không quay lại server khi có mạng) và log DNS trong `agent_cache.db`, ghi đè bằng 0 (`PRAGMA secure_delete`). Giữ policy, token, bộ đếm quota (xóa bộ đếm thì trẻ được dùng lại từ đầu ngày). Báo trẻ trên Tray UI; `detail` ghi số dòng đã xóa. Máy tắt lúc bấm thì server giữ lệnh, nối lại mới xóa.
+
+## 7. Khi mất mạng (nhóm chọn fail-closed)
+
+Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
+
+- Mất kết nối server: dùng policy đã lưu trong SQLite, vẫn chặn web/app, vẫn đếm giờ. Event xếp hàng, có mạng lại thì gửi bù ở heartbeat kế tiếp. WebSocket tự kết nối lại (thử sau 5, 10, 20... tối đa 60 giây).
+- Chưa từng nhận policy: dùng `default_policy` (6-11 tuổi, chặn cả 6 nhóm).
+- Agent bị tắt: Windows vẫn hỏi DNS ở 127.0.0.1 mà không ai trả lời nên không vào được web; SCM bật lại service sau 5 giây.
+- Đổi lại: lúc mất mạng, lệnh khẩn của bố mẹ (cộng giờ) không tới được.
+
+## 8. Giới hạn hiện tại (Phase 3)
+
+- `app_start`/`app_stop` tính mọi app ngoài `C:\Windows` trong phiên của trẻ, kể cả app chạy nền (driver, cập nhật...). Lúc agent vừa khởi động, mọi app đang mở đều sinh `app_start` (máy thử: 36 app). Tắt agent thì app đang mở không có `app_stop`.
+- `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
+- Xin thêm giờ chỉ là lời nhắn: bố mẹ duyệt trên web chưa cộng giờ thật trên máy trẻ vì server chưa có WebSocket.
+- Lệnh khẩn có hiệu lực trong ~1 giây (đo được: `lock_now` tới trạng thái `locked` 0,6-1,0 giây); màn hình khóa thêm tối đa 2 giây vì Tray UI hỏi trạng thái 2 giây/lần.
+- Event lên server chậm tối đa 1 chu kỳ heartbeat (60 giây).
+- Rút dây mạng đột ngột: agent cần tới ~60 giây (ping sau 30 giây im lặng + chờ pong 30 giây) mới biết WebSocket đã chết.
+- Event chưa gửi không bao giờ bị tự xóa (kể cả quá 90 ngày) để không mất dữ liệu; mất mạng rất lâu thì bảng `events` lớn dần.
+- App bị chặn vẫn chạy được tối đa ~2 giây trước khi bị đóng (quét mỗi 2 giây). Lần quét đầu sau khi khởi động phải tính SHA-256 mọi file exe đang chạy (máy thử: 44 file, 2,4 GB, 2-9 giây); các lần sau ~16 ms nhờ cache.
+- Không chặn app nằm trong `C:\Windows` (vd `cmd.exe`) để tránh đóng nhầm tiến trình hệ thống. Chỉ quét phiên đang ngồi trước màn hình (không quét phiên Remote Desktop / người dùng khác).
+- Đổi tên **và** sửa nội dung file exe thì cả tên lẫn SHA-256 đều khác, không nhận ra được.
+- SafeSearch chỉ áp cho Google (.com, .com.vn), YouTube, Bing. DuckDuckGo và các máy tìm kiếm khác chưa ép.
+- Khóa máy do Tray UI gọi `LockWorkStation`: trẻ tắt Tray UI thì không bị khóa màn hình (DNS vẫn chặn, giờ vẫn đếm). Service chưa tự mở lại Tray UI.
+- Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ (chỉ dựa vào idle).
+- Chỉnh đồng hồ **tiến** 1 ngày sẽ được quota mới (lùi thì không). Cần đối chiếu giờ server.
+- DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được DoH (DNS qua HTTPS) hay khi trẻ tự đổi DNS (cần quyền admin).
+- Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry. Token thiết bị nằm trong `agent_cache.db`, mà thư mục dữ liệu cho tài khoản thường quyền đọc (Tray UI cần đọc `local_token`): trẻ đọc được token thì giả làm máy để gửi sự kiện giả. Nên mã hóa bằng DPAPI.
+- Server dựng lại từ đầu (policy_version quay về 1) thì agent bỏ qua vì phiên bản nhỏ hơn bản đang có.

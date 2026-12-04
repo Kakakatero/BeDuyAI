@@ -1,0 +1,40 @@
+<!doctype html>
+<!-- Popup cho trẻ. Các chữ bắt đầu bằng $ được tray_ui.py thay bằng dữ liệu thật.
+     Mở file này trực tiếp bằng trình duyệt để xem thử bố cục. -->
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BeDuyAI</title>
+  <link rel="stylesheet" href="tray_style.css">
+</head>
+<body class="$state_class">
+  <main class="card">
+    <p class="brand">BeDuyAI</p>
+    <h1>Thời gian dùng máy hôm nay</h1>
+
+    <section class="ring" style="--p: $percent" aria-label="Thời gian còn lại">
+      <div class="ring-inner">
+        <strong>$remaining</strong>
+        <span>còn lại</span>
+      </div>
+    </section>
+
+    <p class="badge">$state_text</p>
+    <p class="reason">$reason</p>
+
+    <dl class="facts">
+      <dt>Đã dùng</dt>
+      <dd>$used / $limit</dd>
+      <dt>Vừa bị chặn</dt>
+      <dd>$blocked</dd>
+    </dl>
+
+    <footer>
+      <p>Biểu tượng này luôn hiện để con biết máy đang được quản lý.
+         Quy tắc do bố mẹ đặt (phiên bản $policy_version).</p>
+      <p class="conn">$online</p>
+    </footer>
+  </main>
+</body>
+</html>

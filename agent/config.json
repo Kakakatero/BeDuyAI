@@ -1,0 +1,22 @@
+{
+  "server_url": "http://127.0.0.1:8000",
+  "server_ca_file": "ca.crt",
+  "device_id": "win-01",
+  "heartbeat_interval": 60,
+  "dns_upstream": "8.8.8.8",
+  "dns_port": 53,
+  "local_api_port": 47800,
+  "data_dir": "C:/ProgramData/BeDuyAI",
+  "default_policy": {
+    "policy_version": 0,
+    "child_id": null,
+    "quota_minutes": {"weekday": 60, "weekend": 120},
+    "schedule": null,
+    "blocked_categories": ["social", "game", "adult", "gambling", "shopping", "streaming"],
+    "extra_blocked_domains": [],
+    "allowed_domains": [],
+    "safesearch": true,
+    "blocked_apps": [],
+    "allowed_apps": []
+  }
+}

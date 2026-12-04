@@ -1,0 +1,83 @@
+{
+  "list_version": 1,
+  "categories": {
+    "social": {
+      "label": "Mạng xã hội",
+      "domains": [
+        "facebook.com", "fb.com", "fbcdn.net", "messenger.com", "instagram.com",
+        "cdninstagram.com", "threads.net", "tiktok.com", "tiktokcdn.com", "tiktokv.com",
+        "twitter.com", "x.com", "twimg.com", "snapchat.com", "pinterest.com",
+        "reddit.com", "redd.it", "tumblr.com", "linkedin.com", "discord.com",
+        "discord.gg", "discordapp.com", "telegram.org", "t.me", "zalo.me",
+        "zaloapp.com", "wechat.com", "weibo.com", "vk.com", "quora.com",
+        "ask.fm", "tinder.com", "bumble.com", "omegle.com", "kik.com",
+        "line.me", "whatsapp.com", "whatsapp.net", "lemon8-app.com", "bereal.com",
+        "9gag.com", "likee.video"
+      ]
+    },
+    "game": {
+      "label": "Trò chơi",
+      "domains": [
+        "roblox.com", "rbxcdn.com", "minecraft.net", "epicgames.com", "fortnite.com",
+        "steampowered.com", "steamcommunity.com", "ea.com", "ubisoft.com", "blizzard.com",
+        "battle.net", "riotgames.com", "leagueoflegends.com", "playvalorant.com", "garena.vn",
+        "garena.com", "zingplay.com", "miniclip.com", "poki.com", "crazygames.com",
+        "friv.com", "y8.com", "kongregate.com", "armorgames.com", "addictinggames.com",
+        "agame.com", "coolmathgames.com", "itch.io", "gog.com", "supercell.com",
+        "pubg.com", "hoyoverse.com", "mihoyo.com", "playstation.com", "xbox.com",
+        "nintendo.com", "mobilelegends.com", "gamevui.vn", "vtcgame.vn", "funtap.vn"
+      ]
+    },
+    "adult": {
+      "label": "Nội dung người lớn",
+      "domains": [
+        "xxx", "porn", "adult", "sex",
+        "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
+        "youporn.com", "tube8.com", "spankbang.com", "eporner.com", "beeg.com",
+        "porn.com", "tnaflix.com", "motherless.com", "txxx.com", "hclips.com",
+        "drtuber.com", "sunporno.com", "4tube.com", "porntrex.com", "youjizz.com",
+        "thumbzilla.com", "chaturbate.com", "stripchat.com", "bongacams.com", "livejasmin.com",
+        "cam4.com", "camsoda.com", "myfreecams.com", "onlyfans.com", "fansly.com",
+        "manyvids.com", "brazzers.com", "playboy.com", "nhentai.net", "e-hentai.org"
+      ]
+    },
+    "gambling": {
+      "label": "Cờ bạc",
+      "domains": [
+        "bet365.com", "williamhill.com", "betway.com", "1xbet.com", "888casino.com",
+        "888.com", "pokerstars.com", "betfair.com", "paddypower.com", "unibet.com",
+        "bwin.com", "draftkings.com", "fanduel.com", "stake.com", "roobet.com",
+        "pinnacle.com", "sbobet.com", "188bet.com", "w88.com", "fb88.com",
+        "m88.com", "fun88.com", "dafabet.com", "12bet.com", "vn88.com",
+        "jun88.com", "kubet.com", "789bet.com", "new88.com", "shbet.com",
+        "hi88.com", "f8bet.com", "8xbet.com", "bk8.com", "casino.com",
+        "partypoker.com", "ggpoker.com", "ladbrokes.com", "22bet.com", "melbet.com"
+      ]
+    },
+    "shopping": {
+      "label": "Mua sắm",
+      "domains": [
+        "shopee.vn", "shopee.com", "shope.ee", "lazada.vn", "lazada.com",
+        "tiki.vn", "sendo.vn", "thegioididong.com", "dienmayxanh.com", "fptshop.com.vn",
+        "cellphones.com.vn", "amazon.com", "ebay.com", "aliexpress.com", "alibaba.com",
+        "taobao.com", "tmall.com", "temu.com", "shein.com", "etsy.com",
+        "walmart.com", "target.com", "bestbuy.com", "rakuten.com", "wish.com",
+        "zalora.vn", "hasaki.vn", "bachhoaxanh.com", "chotot.com", "muaban.net",
+        "5giay.vn", "concung.com", "ikea.com", "uniqlo.com", "zara.com",
+        "nike.com"
+      ]
+    },
+    "streaming": {
+      "label": "Phim và video",
+      "domains": [
+        "youtube.com", "youtu.be", "googlevideo.com", "ytimg.com", "netflix.com",
+        "nflxvideo.net", "twitch.tv", "ttvnw.net", "disneyplus.com", "hulu.com",
+        "primevideo.com", "max.com", "hbomax.com", "fptplay.vn", "vieon.vn",
+        "tv360.vn", "galaxyplay.vn", "iq.com", "iqiyi.com", "wetv.vip",
+        "viki.com", "crunchyroll.com", "bilibili.com", "bilibili.tv", "dailymotion.com",
+        "vimeo.com", "nhaccuatui.com", "zingmp3.vn", "spotify.com", "soundcloud.com",
+        "kick.com", "bigo.tv", "nimo.tv", "vtvgo.vn", "tv.apple.com"
+      ]
+    }
+  }
+}

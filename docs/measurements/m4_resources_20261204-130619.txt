@@ -1,0 +1,8 @@
+M4 - CPU và RAM của agent lúc rảnh / lúc có tải DNS
+Thời điểm: 2026-12-04 13:06:19 (giờ máy) | Windows-11-10.0.26300-SP0 | Python 3.14.0 | 16 luồng CPU | RAM máy 63.4 GB
+60 mẫu mỗi pha, 1 mẫu/giây | agent offline (không có server) | tải: 612 truy vấn DNS trong 60 giây (~10/giây), mất 17
+CPU%: 100% = 1 lõi đầy; chia cho số luồng CPU để ra % của cả máy
+
+Pha      n  CPU p50  CPU p95  CPU max  RAM p50  RAM max  luồng
+idle    60    0.75%    1.50%    4.60%  38.9 MB  39.4 MB     14
+load    60    3.10%    9.20%   13.80%  39.1 MB  39.4 MB     13

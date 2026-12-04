@@ -1,0 +1,12 @@
+M4 - Độ trễ DNS có / không có agent
+Thời điểm: 2026-12-04 12:51:57 (giờ máy) | Windows-11-10.0.26300-SP0 | Python 3.14.0
+DNS thật: 8.8.8.8:53 | proxy agent: 127.0.0.1:51429 (UDP, IPv4) | 5 vòng | cache 8.8.8.8 đã làm nóng | hỏi lần lượt, máy không tải
+Miền được phép (20): wikipedia.org, python.org, khanacademy.org, w3schools.com, github.com, stackoverflow.com, mozilla.org, microsoft.com, bbc.co.uk, nasa.gov, who.int, britannica.com, coursera.org, duolingo.com, nationalgeographic.com, vnexpress.net, tuoitre.vn, moet.gov.vn, hcmus.edu.vn, example.com
+Miền bị chặn (10): roblox.com, rbxcdn.com, minecraft.net, epicgames.com, fortnite.com, facebook.com, fb.com, fbcdn.net, messenger.com, instagram.com
+
+Điều kiện              n  mất      min      p50      p95      max       TB  (ms)
+direct                99    1    24.61    45.75    88.69   202.17    52.53
+via_agent            100    0    31.80    47.06    97.85  1172.19    69.09
+via_agent_blocked     50    0     1.66     1.91    13.78    48.25     4.73
+Agent làm chậm thêm (via_agent - direct): p50 +1.31 ms, p95 +9.16 ms
+Trả lời sai mã mong đợi (được phép: RCODE 0, bị chặn: RCODE 3 = NXDOMAIN): 0
