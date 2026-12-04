@@ -108,6 +108,21 @@ def check_command(body, key):
     return command
 
 
+def make_ssl_context(ca_file):
+    """Cấu hình TLS (tầng 6) dùng chung cho HTTPS (heartbeat, sự kiện, ghép đôi) và WSS (lệnh khẩn).
+
+    Bắt tay TLS xảy ra NGAY SAU khi mở TCP (tầng 4) và TRƯỚC byte HTTP đầu tiên (tầng 7):
+    chứng chỉ sai thì bắt tay hỏng -> token, mã ghép đôi không bao giờ được gửi đi.
+    Kiểm 3 thứ: CA nào ký, địa chỉ IP/tên trong server_url có nằm trong chứng chỉ (SAN) không, còn hạn không.
+    """
+    # HTTPS: chỉ chấp nhận TLS 1.2 trở lên. Nếu có server_ca_file thì CHỈ tin chứng chỉ đó
+    # (ghim chứng chỉ - pinning), máy lạ giả làm server sẽ bị từ chối.
+    # Đường dẫn tương đối tính từ thư mục agent: service chạy từ System32, không theo thư mục hiện tại.
+    context = ssl.create_default_context(cafile=str(AGENT_DIR / ca_file) if ca_file else None)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def user_logged_on():
     """Có người đang đăng nhập ở màn hình chính không? (màn hình đăng nhập Windows thì không tính giờ)"""
     session_id = win32ts.WTSGetActiveConsoleSessionId()
@@ -137,10 +152,8 @@ class Agent:
         self.dns.set_rules(*build_rules(self.policy, self.categories))
         self.apps = AppMonitor()
 
-        # HTTPS: chỉ chấp nhận TLS 1.2 trở lên. Nếu có server_ca_file thì CHỈ tin chứng chỉ đó
-        # (ghim chứng chỉ - pinning), máy lạ giả làm server sẽ bị từ chối.
-        self.ssl_context = ssl.create_default_context(cafile=self.config.get("server_ca_file"))
-        self.ssl_context.minimum_version = ssl.TLSVersion.TLSv1_2
+        # HTTPS/WSS: TLS 1.2+, chỉ tin CA của nhóm (xem make_ssl_context)
+        self.ssl_context = make_ssl_context(self.config.get("server_ca_file"))
         self.policy_key = os.environ.get("BEDUYAI_POLICY_KEY", "").encode("utf-8")
         # Mọi request HTTP tới server đi qua đây; nó biết đang online hay offline
         self.link = OfflineHandler(self.cache, self.config["server_url"], self.config["device_id"], self.ssl_context)

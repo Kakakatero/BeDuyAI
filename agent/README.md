@@ -40,7 +40,7 @@ pip install -r requirements.txt
 | Khóa | Ý nghĩa |
 |---|---|
 | `server_url` | Địa chỉ server của Trình. Cùng máy: `http://127.0.0.1:8000`. Máy khác trong LAN: dùng IP LAN của máy server, vd `https://192.168.1.10:8443` |
-| `server_ca_file` | Đường dẫn file chứng chỉ (.pem) của server khi dùng HTTPS tự ký. Có giá trị thì agent **chỉ** tin chứng chỉ này (pinning) |
+| `server_ca_file` | File chứng chỉ CA tự ký của nhóm (`ca.crt`, Trình gửi; file công khai, không phải khóa bí mật). Đường dẫn tương đối tính từ thư mục agent. Có giá trị thì agent **chỉ** tin chứng chỉ do CA này cấp (pinning) |
 | `device_id` | Tên máy này, gửi lên server lúc ghép đôi (mỗi máy 1 tên, trùng thì server trả 409) |
 | `heartbeat_interval` | Số giây giữa 2 lần GET /agent/policy (đề yêu cầu policy có hiệu lực ≤ 60 giây) |
 | `dns_upstream` | DNS thật để chuyển tiếp miền hợp lệ |

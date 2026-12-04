@@ -1,6 +1,6 @@
 {
   "server_url": "http://127.0.0.1:8000",
-  "server_ca_file": null,
+  "server_ca_file": "ca.crt",
   "device_id": "win-01",
   "heartbeat_interval": 60,
   "dns_upstream": "8.8.8.8",
