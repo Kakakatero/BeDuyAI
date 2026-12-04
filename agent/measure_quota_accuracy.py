@@ -36,7 +36,8 @@ from measure_dns import OUT_DIR
 from measure_resources import free_port
 from measure_with_server import kill_tree, wait_for
 
-ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001  # Windows: không cho máy tự ngủ khi rảnh
+ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED = 0x80000000, 0x00000001, 0x00000002
+MAX_GAP = 10  # 2 lần hỏi cách nhau quá 10 giây = máy ngủ hoặc treo -> lượt đo không dùng được
 
 
 def run_agent(dns_port, api_port, dead_port):
@@ -60,7 +61,8 @@ def main():
     data_dir = Path(tempfile.mkdtemp(prefix="beduyai-f1-"))
     dns_port, api_port, dead_port = (free_port(socket.SOCK_DGRAM), free_port(socket.SOCK_STREAM),
                                      free_port(socket.SOCK_STREAM))
-    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+    # Giữ cả màn hình: máy Modern Standby vẫn ngủ khi màn hình tự tắt dù đã có ES_SYSTEM_REQUIRED
+    ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED)
     child = subprocess.Popen([sys.executable, __file__, "--agent", str(dns_port), str(api_port), str(dead_port)],
                              env={**os.environ, "BEDUYAI_DATA_DIR": str(data_dir)})
 
@@ -75,9 +77,12 @@ def main():
             sys.exit("Agent không mở được API nội bộ sau 30 giây")
         time.sleep(5)  # bỏ giai đoạn khởi động
         start, used_start = time.perf_counter(), status()["used_sec"]
-        next_row = 0.0
+        next_row, last_poll, gaps = 0.0, 0.0, []
         while next_row <= minutes * 60:  # dòng cuối ghi ở phút thứ `minutes`
             elapsed = time.perf_counter() - start
+            if elapsed - last_poll > MAX_GAP:
+                gaps.append((round(last_poll / 60, 1), round(elapsed - last_poll)))  # (phút, số giây mất)
+            last_poll = elapsed
             s = status()  # giống Tray UI: báo trẻ đang dùng máy
             if elapsed >= next_row:
                 rows.append({"minute": round(elapsed / 60, 2), "real_sec": round(elapsed, 1),
@@ -108,7 +113,8 @@ def main():
         f"Thời gian đo: {last['real_sec']:.0f} giây | agent đếm được: {last['counted_sec']} giây | "
         f"trạng thái cuối: {last['state']}",
         f"Lệch: {last['diff_sec']:+.1f} giây, quy ra {per_hour:+.1f} giây/giờ (đề: không quá ±30 giây/giờ) -> "
-        f"{'ĐẠT' if abs(per_hour) <= 30 else 'KHÔNG ĐẠT'}",
+        + (f"KHÔNG HỢP LỆ: máy ngủ hoặc treo (phút, số giây) {gaps}; agent không tính lúc máy ngủ nên lệch, đo lại"
+           if gaps else ("ĐẠT" if abs(per_hour) <= 30 else "KHÔNG ĐẠT")),
         "used_sec là số nguyên nên mỗi lần đọc lệch tối đa 1 giây; đồng hồ chuẩn là time.perf_counter() của script.",
     ]
     text = "\n".join(lines)

@@ -40,4 +40,5 @@ Chạy `cd agent && python -m pytest test_rules.py -v` (đều qua ngày 04/12).
 - Chưa đối chiếu giờ server. Đề xuất: mỗi heartbeat đọc header `Date` trong response HTTP (server luôn gửi kèm); lệch quá 5 phút thì lấy ngày theo giờ server cho quota và lịch, rồi ghi cảnh báo vào log.
 - `ts` của sự kiện lấy theo giờ máy trẻ, nên đổi giờ thì báo cáo theo ngày bị lệch.
 - Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ, vì agent chỉ dựa vào thời gian không chạm máy.
-- Chưa đo sai số đếm giờ theo đề F1 (±30 giây/giờ). Agent cộng đúng khoảng monotonic nên số đếm không trôi theo số lần tick; nó chỉ hụt khi một lần tick trễ quá 5 giây (máy quá tải). Muốn có số liệu thì chạy agent 1 giờ rồi so `used_sec` với đồng hồ thật.
+- Sai số đếm giờ theo đề F1 (±30 giây/giờ): đã đo ngày 04/12 bằng `agent/measure_quota_accuracy.py`, chạy agent thật 60 phút. Agent đếm 3602 giây so với 3602,1 giây thật, lệch -0,1 giây/giờ, đạt. Trong 61 lần đọc, độ lệch luôn nằm trong khoảng -0,9 đến +0,7 giây (do `used_sec` là số nguyên). Kết quả: `f1_quota_20261204-152945.csv/.txt`.
+- Agent chỉ hụt giờ khi một lần tick trễ quá 5 giây (máy quá tải) hoặc máy ngủ. Lần đo trước đó (`f1_quota_20261204-203644`) bị máy ngủ 6 phút 40 giây giữa chừng nên agent đếm thiếu 392 giây. Lần đó không dùng làm số liệu F1, nhưng nó cho thấy agent không tính thời gian máy ngủ.
