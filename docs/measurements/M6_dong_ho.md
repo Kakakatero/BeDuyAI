@@ -29,10 +29,48 @@ Chạy `cd agent && python -m pytest test_rules.py -v` (đều qua ngày 04/12).
 
 ## Thử bằng tay trên máy thật (cần tài khoản Administrators để đổi giờ)
 
-1. Chạy agent (`console`) và `tray_ui.py`, dùng máy khoảng 2 phút, ghi lại "còn lại" trên Tray UI.
-2. Settings → Time & language → tắt "Set time automatically", lùi giờ 3 tiếng rồi lùi về hôm qua. Mong đợi: "còn lại" không tăng.
-3. Chỉnh giờ tiến sang ngày mai. Mong đợi: quota mới (giới hạn đã biết, xem mục cuối).
-4. Chụp màn hình từng bước và lưu đoạn `agent.log` tương ứng.
+Tài khoản Technical Support thuộc nhóm Administrators nên làm được. Thử với thư mục dữ liệu tạm để bộ đếm thật không bị lệch. Đổi giờ xong phải trả giờ lại ngay: lệch ngày lâu thì các ứng dụng dùng HTTPS (trình duyệt, Claude, Git) có thể báo lỗi chứng chỉ. Không thử lúc đang chạy script đo khác.
+
+1. Cửa sổ 1, PowerShell "Run as administrator", chạy agent:
+   ```powershell
+   cd D:\BeDuyAI\repo\agent
+   $env:BEDUYAI_DATA_DIR = "$env:TEMP\beduyai-m6"
+   ..\.venv\Scripts\python agent_service.py console
+   ```
+   Agent sẽ báo `Máy chưa ghép đôi` và `WebSocket không kết nối được`. Hai dòng này là bình thường, vì thử M6 không cần server.
+2. Cửa sổ 2, PowerShell thường, chạy Tray UI (cùng thư mục dữ liệu tạm):
+   ```powershell
+   cd D:\BeDuyAI\repo\agent
+   $env:BEDUYAI_DATA_DIR = "$env:TEMP\beduyai-m6"
+   ..\.venv\Scripts\python tray_ui.py
+   ```
+3. Cửa sổ 3, PowerShell "Run as administrator", tạo lệnh đọc bộ đếm của agent (HTTP tới API nội bộ 127.0.0.1:47800):
+   ```powershell
+   $env:BEDUYAI_DATA_DIR = "$env:TEMP\beduyai-m6"
+   function Get-Used { $t = Get-Content "$env:BEDUYAI_DATA_DIR\local_token"; $s = Invoke-RestMethod "http://127.0.0.1:47800/status?idle=0" -Headers @{"X-Agent-Token" = $t}; "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')  used_sec=$($s.used_sec)  state=$($s.state)" }
+   ```
+4. Settings → Time & language → Date & time → tắt **Set time automatically**. Không tắt thì Windows tự kéo giờ về đúng.
+5. Dùng máy khoảng 2 phút (di chuột, gõ phím), chạy `Get-Used`, ghi lại số `used_sec` (gọi là A). Chụp popup Tray UI.
+6. Lùi 3 tiếng: `Set-Date (Get-Date).AddHours(-3)`, đợi 30 giây, chạy `Get-Used`. Mong đợi: `used_sec` khoảng A + 30, không về 0.
+7. Lùi về hôm qua: `Set-Date (Get-Date).AddDays(-1)`, chạy `Get-Used`. Mong đợi: vẫn không về 0, trẻ không được thêm giờ.
+8. Tiến sang ngày mai (từ hôm qua cộng 2 ngày): `Set-Date (Get-Date).AddDays(2)`, đợi 5 giây, chạy `Get-Used`. Mong đợi: `used_sec` về gần 0, tức quota mới. Đây là giới hạn đã biết (mục cuối).
+9. Trả giờ: bật lại **Set time automatically**, bấm **Sync now**, kiểm `Get-Date` đã đúng. Tắt 2 cửa sổ agent và Tray UI (Ctrl+C), xóa dữ liệu tạm: `Remove-Item -Recurse "$env:TEMP\beduyai-m6"`.
+10. Chép các dòng `Get-Used` vào mục "Kết quả thử bằng tay" bên dưới, kèm ảnh chụp từng bước (lưu ở `docs/measurements/m6/`).
+
+Agent không ghi log khi đếm giờ, nên bằng chứng là các dòng `Get-Used` (giờ máy lúc đọc + `used_sec`) và ảnh Tray UI.
+
+### Kết quả (chạy tự động ngày 05/12)
+
+Các bước 5–9 đã gộp thành script `agent/measure_clock.py`, chạy trong PowerShell "Run as administrator". Script đóng vai Tray UI, đổi giờ bằng `Set-Date`, và cuối cùng (kể cả khi lỗi) tự trả giờ máy về đúng. Kết quả: `m6_clock_20261205-163728.csv/.txt`.
+
+| Bước | Giờ máy | `used_sec` trước → sau | Kết luận |
+|---|---|---|---|
+| Dùng máy 60 giây | 05/12 16:36 (đúng) | 0 → 63 | |
+| Lùi 3 giờ, dùng 30 giây | 05/12 13:36 | 63 → 98 | Vẫn đếm tiếp, không về 0. Đúng thiết kế |
+| Lùi về hôm qua, dùng 10 giây | 04/12 16:37 | 98 → 111 | Không về 0, trẻ không được thêm giờ. Đúng thiết kế |
+| Tiến sang ngày mai, dùng 10 giây | 06/12 16:37 | 112 → 13 | Về 0 rồi đếm lại: được quota mới. Đây là giới hạn đã biết (mục dưới) |
+
+Sau khi thử, giờ máy lệch -0,7 giây so với giờ thật script tính được. `w32tm` đồng bộ lại với time.windows.com lúc 16:37:28; kiểm bằng `w32tm /stripchart` thì máy lệch +0,69 giây.
 
 ## Giới hạn, chưa làm
 
