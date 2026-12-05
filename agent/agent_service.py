@@ -43,6 +43,9 @@ AGENT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(AGENT_DIR))
 
 import win32service  # noqa: E402  (pywin32)
+import win32con  # noqa: E402
+import win32process  # noqa: E402
+import win32profile  # noqa: E402
 import win32serviceutil  # noqa: E402
 import win32ts  # noqa: E402
 
@@ -62,6 +65,14 @@ PRUNE_SEC = 3600        # mỗi giờ xóa dữ liệu cũ 1 lần
 KEEP_DAYS = 90          # đề F3: lưu hoạt động 90 ngày rồi tự xóa
 QUERY_REPEAT = 600      # 1 trang web hỏi DNS hàng chục lần -> mỗi tên miền chỉ ghi domain_query 1 lần / 10 phút
 REQUEST_REPEAT = 300    # trẻ bấm "Xin thêm giờ" liên tục -> chỉ gửi 1 yêu cầu / 5 phút
+TRAY_RESTART_SEC = 30   # Tray UI bị tắt -> service mở lại, tối đa 1 lần / 30 giây (Tray UI cần vài giây để khởi động)
+OS_LOCK_REPEAT = 10     # đang khóa mà không có Tray UI -> khóa Windows, trẻ mở khóa thì 10 giây sau khóa lại
+RUNDLL32 = Path(os.environ.get("SystemRoot", "C:/Windows"), "System32", "rundll32.exe")  # đường dẫn đầy đủ, không tìm theo PATH
+LOCK_COMMAND = f'"{RUNDLL32}" user32.dll,LockWorkStation'
+# Service chạy bằng pythonservice.exe nên sys.executable không phải python; tìm pythonw.exe (không mở cửa sổ đen)
+PYTHONW = next((p for p in (Path(sys.prefix, "Scripts", "pythonw.exe"), Path(sys.prefix, "pythonw.exe"),
+                            Path(sys.base_prefix, "pythonw.exe")) if p.exists()), Path("pythonw.exe"))
+TRAY_COMMAND = f'"{PYTHONW}" "{AGENT_DIR / "tray_ui.py"}"'
 
 
 def canonical_json(policy):
@@ -133,6 +144,25 @@ def user_logged_on():
         win32ts.WTS_CURRENT_SERVER_HANDLE, session_id, win32ts.WTSUserName))
 
 
+def run_in_user_session(command):
+    """Service (SYSTEM, phiên 0, không có màn hình) chạy 1 lệnh trong phiên của người đang ngồi trước máy.
+
+    Lệnh chạy bằng quyền của chính người đó (token của phiên), không phải SYSTEM.
+    Chỉ gọi được khi là SYSTEM: WTSQueryUserToken cần quyền SeTcbPrivilege.
+    """
+    token = win32ts.WTSQueryUserToken(win32ts.WTSGetActiveConsoleSessionId())
+    try:
+        startup = win32process.STARTUPINFO()
+        startup.lpDesktop = "winsta0\\default"  # màn hình tương tác, nơi người dùng nhìn thấy cửa sổ
+        env = win32profile.CreateEnvironmentBlock(token, False)  # APPDATA, TEMP... của người đó, không phải SYSTEM
+        handles = win32process.CreateProcessAsUser(token, None, command, None, None, False,
+                                                   win32con.CREATE_UNICODE_ENVIRONMENT, env, str(AGENT_DIR), startup)
+        handles[0].Close()
+        handles[1].Close()
+    finally:
+        token.Close()
+
+
 class Agent:
     def __init__(self):
         self.config = json.loads((AGENT_DIR / "config.json").read_text("utf-8"))
@@ -178,6 +208,9 @@ class Agent:
         self._last_notice_by_rule = {}
         self.ui_seen = None   # lần cuối Tray UI hỏi trạng thái (monotonic)
         self.ui_idle = 0.0    # số giây trẻ không chạm chuột/phím (Tray UI báo)
+        # Service chạy ở phiên 0; chạy console (thử nghiệm) thì ở phiên của người dùng -> không tự khóa máy
+        self.as_service = win32ts.ProcessIdToSessionId(os.getpid()) == 0
+        self._os_locked_at = self._tray_started_at = float("-inf")
         self._last_query = {}      # tên miền cấp hai -> lần cuối ghi domain_query (monotonic)
         self._last_request = None  # lần cuối trẻ xin thêm giờ (monotonic)
         self._api = None
@@ -273,6 +306,26 @@ class Agent:
             return self.ui_idle < IDLE_LIMIT
         # Tray UI không chạy (có thể bị tắt) -> có người đăng nhập thì vẫn tính giờ
         return user_logged_on()
+
+    def guard_tray(self):
+        """M3 mục 8: Tray UI là bên khóa Windows (LockWorkStation 2 giây/lần khi agent báo "locked"),
+        nên trẻ End task Tray UI là hết khóa.
+
+        Tray UI im lặng (không hỏi /status) mà có người đăng nhập -> service mở lại Tray UI.
+        Nếu lúc đó máy đang khóa -> khóa luôn Windows (về màn hình đăng nhập) cho tới khi Tray UI chạy lại.
+        Đề: luôn có biểu tượng công khai -> Tray UI mở cho cả tài khoản bố mẹ (giờ tính chung cho cả máy).
+        """
+        if not self.as_service or self.tray_visible() or not user_logged_on():
+            return
+        now = time.monotonic()
+        if self.quota.state == "locked" and now - self._os_locked_at >= OS_LOCK_REPEAT:
+            self._os_locked_at = now
+            log.warning("Máy đang khóa mà Tray UI không chạy -> khóa Windows")
+            run_in_user_session(LOCK_COMMAND)
+        if now - self._tray_started_at >= TRAY_RESTART_SEC:
+            self._tray_started_at = now
+            log.warning("Tray UI không chạy -> mở lại")
+            run_in_user_session(TRAY_COMMAND)
 
     def tick(self):
         old_state = self.quota.state
@@ -415,6 +468,7 @@ class Agent:
             while not self.stop_event.wait(1):  # mỗi giây: đếm giờ + ghi log DNS theo lô
                 try:
                     self.tick()
+                    self.guard_tray()
                     self.log_dns(self.dns.drain_queries())
                 except Exception:
                     log.exception("Lỗi không mong đợi khi đếm giờ / ghi log DNS")

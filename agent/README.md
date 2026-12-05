@@ -124,6 +124,7 @@ python -m pytest -v
 - `test_tls.py` (6 test): chỉ tin CA của nhóm; từ chối chứng chỉ do CA lạ ký, sai IP, hết hạn; server giả không nhận được mã ghép đôi hay token.
 - `test_private_data.py` (4 test): bản cũ chuyển `agent_cache.db` vào `private\` mà không mất token; `wipe_data` xóa cả `agent.log` và log các ngày trước; Tray UI tắt thì không ghi trang web / app trẻ dùng nhưng vẫn chặn và báo `blocked_app`.
 - `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
+- `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
 
 Đo hiệu năng, độ chính xác và chịu lỗi (F1, F2, M4, M5, M6). Mỗi script ghi CSV thô + file `.txt` (điều kiện đo, bảng p50/p95) vào `docs/measurements/`; cách đo ghi ở đầu mỗi file:
 
@@ -213,7 +214,7 @@ icacls C:\ProgramData\BeDuyAI\private /inheritance:r /grant:r *S-1-5-18:(OI)(CI)
 
 Sau bước này chạy `console` hay `pair` phải mở cửa sổ Administrator.
 
-Tray UI: tạo shortcut tới `pythonw tray_ui.py` trong thư mục Startup của tài khoản trẻ (`Win+R` → `shell:startup`).
+Tray UI: service tự mở `tray_ui.py` (bằng `pythonw.exe`) trong phiên của người đang ngồi trước máy, kể cả tài khoản bố mẹ, và mở lại nếu bị tắt, nên không cần shortcut Startup. Chạy `console` thì phải tự mở `python tray_ui.py`.
 Tài khoản của trẻ **không** được thuộc nhóm Administrators.
 
 Log: `C:\ProgramData\BeDuyAI\private\agent.log` (mỗi nửa đêm sang file mới, giữ 90 ngày; lệnh `wipe_data` xóa hết). Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`.
@@ -341,7 +342,7 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Đổi tên **và** sửa nội dung file exe thì cả tên lẫn SHA-256 đều khác, không nhận ra được.
 - SafeSearch chỉ áp cho Google (.com, .com.vn), YouTube, Bing. DuckDuckGo và các máy tìm kiếm khác chưa ép.
 - Không chạy chế độ ẩn: Tray UI không hỏi trạng thái quá 15 giây (trẻ tắt nó, hoặc chạy `console` mà không mở Tray UI) thì agent **ngừng ghi** hoạt động (`dns_log`, `domain_query`, `app_start`/`app_stop`) tới khi biểu tượng hiện lại. Việc chặn vẫn giữ (DNS vẫn chặn, app bị chặn vẫn bị đóng, `blocked_*` vẫn gửi bố mẹ, giờ vẫn đếm) để tắt Tray UI không thành cách thoát luật.
-- Khóa máy do Tray UI gọi `LockWorkStation`: trẻ tắt Tray UI thì không bị khóa màn hình. Service chưa tự mở lại Tray UI (cần `CreateProcessAsUser` từ SYSTEM, chưa thử được).
+- Khóa máy do Tray UI gọi `LockWorkStation`. Trẻ tắt Tray UI thì service (SYSTEM) mở lại nó, tối đa 1 lần / 30 giây, bằng `CreateProcessAsUser` với quyền của người đang dùng máy. Nếu lúc đó máy đang khóa, service khóa Windows (`rundll32 user32.dll,LockWorkStation`) 10 giây/lần tới khi Tray UI chạy lại. Agent nhận ra Tray UI bị tắt chậm nhất 15 giây (`UI_TIMEOUT`). Đã kiểm bằng `test_tray_guard.py` và chạy `CreateProcessAsUser` bằng token của chính người dùng; chưa thử khi chạy thật dạng service (SYSTEM). Chạy `console` thì không tự khóa, để không khóa máy lúc lập trình hay chạy script đo.
 - Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ (chỉ dựa vào idle).
 - Chỉnh đồng hồ **tiến** 1 ngày sẽ được quota mới (lùi thì không). Đổi giờ Windows cần quyền Administrators nên trẻ (tài khoản thường) không tự làm được; muốn chặn hẳn thì phải đối chiếu giờ server.
 - DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được DoH (DNS qua HTTPS) hay khi trẻ tự đổi DNS (cần quyền admin).
