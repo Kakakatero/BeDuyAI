@@ -881,3 +881,82 @@ def test_old_events_dropped_until_agent_confirms_wipe():
     r = agent_batch(tok, "wd-dev1", [("cu-2", before)])
     assert r.json()["stored"] == 1
     assert r.json()["dropped"] == 0
+
+# ---------- Tài khoản của trẻ (child-view) ----------
+
+def child_client(parent, email, password="matkhau-cua-be"):
+    r = parent.post("/child-accounts", json={"email": email, "password": password})
+    assert r.status_code == 200
+    c = TestClient(app)
+    assert c.post("/login", json={"email": email, "password": password}).status_code == 200
+    c.headers["X-CSRF-Token"] = c.cookies.get("csrf_token", "")
+    return c
+
+
+def test_child_account_cannot_change_anything():
+    parent, _ = enroll_with_parent("cv1@test.com", "cv-dev1")
+    child = child_client(parent, "be1@test.com")
+    assert child.get("/me").json() == {"email": "be1@test.com", "role": "child"}
+    assert child.put("/policy", json={"daily_limit_minutes": 999, "blocked_domains": []}).status_code == 403
+    assert child.post("/pairing-codes").status_code == 403
+    assert child.delete("/events").status_code == 403
+    assert child.post("/devices/cv-dev1/commands", json={"type": "add_time", "minutes": 60}).status_code == 403
+    assert child.get("/devices").status_code == 403
+    assert child.get("/reports/summary").status_code == 403
+    assert parent.get("/devices").status_code == 200  # bố mẹ vẫn dùng bình thường
+
+
+def test_child_password_needs_10_chars():
+    parent = make_client("cv2@test.com")
+    r = parent.post("/child-accounts", json={"email": "be2@test.com", "password": "123"})
+    assert r.status_code == 422
+
+
+def test_child_today_shows_own_family_only():
+    from datetime import datetime, timedelta, timezone
+    parent, _ = enroll_with_parent("cv3@test.com", "cv-dev3")
+    enroll_with_parent("cv3x@test.com", "cv-dev3x")
+    parent.put("/policy", json={"daily_limit_minutes": 90, "blocked_domains": [],
+                                "weekend_limit_minutes": 150})
+    ev("cv-dev3", "app_stop", "game.exe", 600)
+    ev("cv-dev3", "app_stop", "notepad.exe", 120)
+    ev("cv-dev3", "blocked_domain", "trochoi.test")
+    ev("cv-dev3", "blocked_domain", "trochoi.test")
+    ev("cv-dev3", "unlock_request", "xin them 15 phut")
+    ev("cv-dev3x", "app_stop", "bimat.exe", 900)  # máy của nhà khác
+    child = child_client(parent, "be3@test.com")
+    body = child.get("/child/today").json()
+    weekend = datetime.now(timezone(timedelta(hours=7))).weekday() >= 5
+    assert body["limit_minutes"] == (150 if weekend else 90)
+    assert body["apps"][0] == {"subject": "game.exe", "minutes": 10.0}
+    assert all(a["subject"] != "bimat.exe" for a in body["apps"])
+    assert body["blocked_count"] == 2
+    assert body["requests"] == 1
+
+
+def test_child_sees_parent_changes_but_not_parent_logins():
+    parent = make_client("cv4@test.com")
+    parent.put("/policy", json={"daily_limit_minutes": 45, "blocked_domains": []})
+    child = child_client(parent, "be4@test.com")
+    actions = [x["action"] for x in child.get("/child/audit").json()]
+    assert "policy_updated" in actions
+    assert "child_account_created" in actions
+    assert "login" not in actions
+
+
+def test_child_endpoints_reject_parent_and_anonymous():
+    parent = make_client("cv5@test.com")
+    assert parent.get("/child/today").status_code == 403
+    assert TestClient(app).get("/child/audit").status_code == 401
+
+
+def test_parent_manages_only_own_child_accounts(clean_ip):
+    parent_a = make_client("cv6a@test.com")
+    parent_b = make_client("cv6b@test.com")
+    child_id = parent_a.post("/child-accounts", json={"email": "be6@test.com",
+                                                      "password": "matkhau-cua-be"}).json()["id"]
+    assert parent_b.delete(f"/child-accounts/{child_id}").status_code == 404
+    assert [c["email"] for c in parent_a.get("/child-accounts").json()] == ["be6@test.com"]
+    assert parent_b.get("/child-accounts").json() == []
+    assert parent_a.delete(f"/child-accounts/{child_id}").status_code == 200
+    assert login_as("be6@test.com", "matkhau-cua-be").status_code == 401

@@ -359,13 +359,24 @@ def login(c: Credentials, request: Request, response: Response):
                         secure=secure, max_age=12 * 3600)
     return {"logged_in": True}
 
-def current_user(request: Request):
+### Vai trò: parent (bố mẹ) và child (trẻ, chỉ xem)
+
+for col in ("role TEXT NOT NULL DEFAULT 'parent'", "parent_id INTEGER"):
+    try:
+        with db() as conn:
+            conn.execute(f"ALTER TABLE users ADD COLUMN {col}")
+    except sqlite3.OperationalError:
+        pass  # cột đã có từ lần chạy trước
+
+
+def session_user(request: Request):
+    """Ai đang đăng nhập (bố mẹ hay trẻ). Chưa kiểm vai trò."""
     token = request.cookies.get("session")
     if not token:
         raise HTTPException(status_code=401, detail="Chưa đăng nhập")
     with db() as conn:
         row = conn.execute(
-            "SELECT users.id, users.email FROM sessions "
+            "SELECT users.id, users.email, users.role, users.parent_id FROM sessions "
             "JOIN users ON users.id = sessions.user_id "
             "WHERE sessions.token = ? AND sessions.expires_at > ?",
             (token, time.time()),
@@ -374,10 +385,29 @@ def current_user(request: Request):
         raise HTTPException(status_code=401, detail="Phiên không hợp lệ hoặc đã hết hạn")
     return row
 
+
+def current_user(request: Request):
+    """Chỉ bố mẹ. Mọi đường của bố mẹ đi qua hàm này, nên tài khoản trẻ bị chặn ở mọi chỗ."""
+    row = session_user(request)
+    if row["role"] != "parent":
+        raise HTTPException(status_code=403, detail="Tài khoản của trẻ chỉ được xem, không được thay đổi")
+    return row
+
+
+def child_user(request: Request):
+    """Chỉ tài khoản của trẻ."""
+    row = session_user(request)
+    if row["role"] != "child":
+        raise HTTPException(status_code=403, detail="Chỉ dành cho tài khoản của trẻ")
+    return row
+
+
 @app.get("/me")
 def me(request: Request):
-    user = current_user(request)
-    return {"email": user["email"]}
+    user = session_user(request)
+    return {"email": user["email"], "role": user["role"]}
+
+### Vai trò - End
 
 @app.post("/logout")
 def logout(request: Request, response: Response):
@@ -515,6 +545,8 @@ async def delete_account(request: Request, response: Response):
         conn.execute("DELETE FROM audit_log WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
         conn.execute("DELETE FROM login_failures WHERE email = ?", (user["email"].strip().lower(),))
+        conn.execute("DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE parent_id = ?)", (uid,))
+        conn.execute("DELETE FROM users WHERE parent_id = ?", (uid,))
         conn.execute("DELETE FROM users WHERE id = ?", (uid,))
     for d in devices:
         await close_agent(d)
@@ -1304,3 +1336,102 @@ async def csrf_guard(request: Request, call_next):
     return await call_next(request)
 
 ### Chống CSRF - End
+
+### Tài khoản của trẻ (child-view)
+
+class ChildAccountIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=10, max_length=128)
+
+
+@app.post("/child-accounts")
+def create_child_account(c: ChildAccountIn, request: Request):
+    parent = current_user(request)
+    try:
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO users (email, password_hash, role, parent_id) VALUES (?, ?, 'child', ?)",
+                (c.email, ph.hash(c.password), parent["id"]),
+            )
+            audit(conn, parent["id"], "child_account_created", c.email, ip=client_ip(request))
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="Email đã tồn tại")
+    return {"id": cur.lastrowid, "email": c.email, "role": "child"}
+
+
+@app.get("/child-accounts")
+def list_child_accounts(request: Request):
+    parent = current_user(request)
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, email FROM users WHERE role = 'child' AND parent_id = ? ORDER BY id",
+            (parent["id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.delete("/child-accounts/{child_id}")
+def delete_child_account(child_id: int, request: Request):
+    parent = current_user(request)
+    with db() as conn:
+        row = conn.execute(
+            "SELECT email FROM users WHERE id = ? AND role = 'child' AND parent_id = ?",
+            (child_id, parent["id"]),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản của trẻ")
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (child_id,))
+        conn.execute("DELETE FROM users WHERE id = ?", (child_id,))
+        audit(conn, parent["id"], "child_account_deleted", row["email"], ip=client_ip(request))
+    return {"deleted": child_id}
+
+
+# Việc riêng của bố mẹ (đăng nhập, đăng ký) không hiện cho trẻ
+CHILD_HIDDEN_ACTIONS = ("login", "login_failed", "login_locked", "registered")
+
+
+@app.get("/child/today")
+def child_today(request: Request):
+    """Màn hình 'Hôm nay em đã dùng gì': dữ liệu đơn giản, web của Duy vẽ thành hình."""
+    child = child_user(request)
+    parent_id = child["parent_id"]
+    today = report_days(1)[0]
+    with db() as conn:
+        scope, args = report_scope(conn, parent_id, None)
+        where = f"{scope} AND date(ts, '{TZ_SHIFT}') = ?"
+        a = (*args, today)
+        apps = conn.execute(
+            f"SELECT subject, SUM(duration_sec) AS sec FROM events WHERE {where} AND type = 'app_stop' "
+            f"GROUP BY subject ORDER BY sec DESC, subject LIMIT 5", a).fetchall()
+        blocked = conn.execute(
+            f"SELECT subject, COUNT(*) AS n FROM events WHERE {where} "
+            f"AND type IN ('blocked_app', 'blocked_domain') GROUP BY subject ORDER BY n DESC, subject", a).fetchall()
+        requests_n = conn.execute(
+            f"SELECT COUNT(*) AS n FROM events WHERE {where} AND type = 'unlock_request'", a).fetchone()["n"]
+        policy = load_policy(conn, parent_id)
+    weekend = datetime.now(REPORT_TZ).weekday() >= 5
+    limit = (policy.get("weekend_limit_minutes") if weekend else None) or policy["daily_limit_minutes"]
+    return {
+        "date": today,
+        "limit_minutes": limit,
+        "used_minutes": None,  # chờ agent gửi used_sec (đang chốt với Trí)
+        "apps": [{"subject": r["subject"], "minutes": minutes(r["sec"])} for r in apps],
+        "blocked_count": sum(r["n"] for r in blocked),
+        "blocked": [{"subject": r["subject"], "count": r["n"]} for r in blocked[:5]],
+        "requests": requests_n,
+    }
+
+
+@app.get("/child/audit")
+def child_audit(request: Request):
+    """Nguyên tắc NT5: trẻ được xem bố mẹ đã thay đổi gì, lúc nào."""
+    child = child_user(request)
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT ts, action, detail FROM audit_log WHERE user_id = ? "
+            "AND action NOT IN (?, ?, ?, ?) ORDER BY id DESC LIMIT 50",
+            (child["parent_id"], *CHILD_HIDDEN_ACTIONS),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+### Tài khoản của trẻ - End
