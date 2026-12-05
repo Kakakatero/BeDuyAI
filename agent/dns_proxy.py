@@ -168,9 +168,12 @@ def match_domain(domain, rules):
     return None
 
 
-def build_rules(policy, categories):
-    """Policy của phụ huynh + blocked_domains.json -> (blocked {miền: nhóm}, allowed {miền}, rewrites)."""
-    blocked = {}
+def build_rules(policy, categories, bypass=()):
+    """Policy của phụ huynh + blocked_domains.json -> (blocked {miền: nhóm}, allowed {miền}, rewrites).
+
+    bypass: tên miền của cách vượt chặn (máy chủ DoH, web proxy, VPN), luôn chặn dù bố mẹ không chọn nhóm nào.
+    """
+    blocked = {domain: "bypass" for domain in bypass}
     for category in policy.get("blocked_categories", []):
         for domain in categories.get(category, {}).get("domains", []):
             blocked[domain] = category
@@ -321,9 +324,10 @@ if __name__ == "__main__":
     #   nslookup wikipedia.org 127.0.0.1          -> có địa chỉ IP (được phép)
     #   nslookup www.google.com 127.0.0.1         -> Aliases: forcesafesearch.google.com (SafeSearch)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-    categories = json.loads((Path(__file__).parent / "blocked_domains.json").read_text("utf-8"))["categories"]
+    lists = json.loads((Path(__file__).parent / "blocked_domains.json").read_text("utf-8"))
+    categories = lists["categories"]
     proxy = DnsProxy(port=int(sys.argv[1]) if len(sys.argv) > 1 else 53)
-    proxy.set_rules(*build_rules({"blocked_categories": list(categories)}, categories))
+    proxy.set_rules(*build_rules({"blocked_categories": list(categories)}, categories, lists["bypass"]["domains"]))
     proxy.start()
     while True:  # chạy mãi, Ctrl+C để dừng
         time.sleep(1)

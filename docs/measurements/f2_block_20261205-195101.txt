@@ -1,0 +1,11 @@
+F2 - Tỉ lệ chặn tập 50 miền, chặn nhầm 20 miền giáo dục
+Thời điểm: 2026-12-05 19:51:01 (giờ máy) | Windows-11-10.0.26300-SP0 | Python 3.14.0
+Luật: mặc định 6-11 tuổi, chặn 6 nhóm, 232 mục trong blocked_domains.json (đề: đúng 6 nhóm, tối thiểu 200 mục), SafeSearch bật | proxy 127.0.0.1:53805 (UDP), DNS thật 8.8.8.8
+
+Chặn: 48/50 = 96% (đề: ≥ 95%)
+  Lọt: agar.io (nhóm game, agent: allow)
+  Lọt: slither.io (nhóm game, agent: allow)
+Chặn nhầm miền giáo dục: 0/20 (đề: 0)
+Miền giáo dục đi qua SafeSearch: không có
+Kết luận: ĐẠT
+Tập thử do Trí và AI soạn trước khi chạy, không phải phụ lục chính thức của đề (chưa có file phụ lục).

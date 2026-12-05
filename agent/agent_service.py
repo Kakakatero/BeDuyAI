@@ -183,13 +183,15 @@ class Agent:
         logging.basicConfig(level=logging.INFO, handlers=handlers,
                             format="%(asctime)s %(name)s %(levelname)s %(message)s")
 
-        self.categories = json.loads((AGENT_DIR / "blocked_domains.json").read_text("utf-8"))["categories"]
+        lists = json.loads((AGENT_DIR / "blocked_domains.json").read_text("utf-8"))
+        self.categories = lists["categories"]  # đúng 6 nhóm bố mẹ bật/tắt
+        self.bypass = lists["bypass"]          # DoH, proxy, VPN: luôn chặn (M3 mục 2, 4)
         self.cache = LocalCache(self.private_dir / "agent_cache.db")
         # Có policy đã lưu thì dùng (kể cả khi mất mạng), chưa có thì dùng mặc định 6-11 tuổi
         self.policy = self.cache.get("policy") or self.config["default_policy"]
         self.quota = QuotaManager(self.cache)
         self.dns = DnsProxy(self.config["dns_upstream"], self.config["dns_port"], self.on_domain_blocked)
-        self.dns.set_rules(*build_rules(self.policy, self.categories))
+        self.dns.set_rules(*build_rules(self.policy, self.categories, self.bypass["domains"]))
         self.apps = AppMonitor()
 
         # HTTPS/WSS: TLS 1.2+, chỉ tin CA của nhóm (xem make_ssl_context)
@@ -238,7 +240,8 @@ class Agent:
         if now - self._last_notice_by_rule.get(rule, -NOTICE_REPEAT) < NOTICE_REPEAT:
             return  # vừa báo miền này rồi, không báo dồn dập
         self._last_notice_by_rule[rule] = now
-        label = self.categories.get(category, {}).get("label", "Bố mẹ tự thêm")
+        group = self.bypass if category == "bypass" else self.categories.get(category, {})
+        label = group.get("label", "Bố mẹ tự thêm")
         self.last_blocked = {"name": domain, "reason": f"trang web nhóm {label}", "time": time.strftime("%H:%M")}
         self.notify(f"Trang {domain} bị chặn (nhóm: {label}).")
         self.add_event("blocked_domain", rule)  # subject = tên miền trong luật, không phải URL
@@ -388,7 +391,7 @@ class Agent:
     def apply_policy(self, policy):
         self.policy = policy
         self.cache.set("policy", policy)  # lưu lại để dùng khi mất mạng hoặc khởi động lại
-        self.dns.set_rules(*build_rules(policy, self.categories))
+        self.dns.set_rules(*build_rules(policy, self.categories, self.bypass["domains"]))
         log.info("Đã áp dụng policy phiên bản %s", policy["policy_version"])
         self.notify("Bố mẹ vừa cập nhật quy tắc dùng máy.")
 

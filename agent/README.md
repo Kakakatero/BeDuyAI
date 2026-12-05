@@ -125,6 +125,7 @@ python -m pytest -v
 - `test_private_data.py` (4 test): bản cũ chuyển `agent_cache.db` vào `private\` mà không mất token; `wipe_data` xóa cả `agent.log` và log các ngày trước; Tray UI tắt thì không ghi trang web / app trẻ dùng nhưng vẫn chặn và báo `blocked_app`.
 - `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
 - `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
+- `test_bypass.py` (16 test): tên miền DoH, proxy, VPN luôn bị chặn dù bố mẹ không bật nhóm nào; không chặn nhầm `www.google.com`, `classroom.google.com`, `cloudflare.com`; bố mẹ mở riêng 1 miền được; danh sách này không phải nhóm thứ 7.
 
 Đo hiệu năng, độ chính xác và chịu lỗi (F1, F2, M4, M5, M6). Mỗi script ghi CSV thô + file `.txt` (điều kiện đo, bảng p50/p95) vào `docs/measurements/`; cách đo ghi ở đầu mỗi file:
 
@@ -213,6 +214,26 @@ icacls C:\ProgramData\BeDuyAI\private /inheritance:r /grant:r *S-1-5-18:(OI)(CI)
 ```
 
 Sau bước này chạy `console` hay `pair` phải mở cửa sổ Administrator.
+
+Tắt DNS bảo mật (DoH) trong trình duyệt (M3 mục 2). Nếu không tắt, trình duyệt gửi câu hỏi tên miền bên trong HTTPS tới máy chủ DoH, và DNS proxy không thấy câu hỏi đó. Agent đã chặn tên miền của các máy chủ DoH phổ biến (mục `bypass` trong `blocked_domains.json`), nhưng trẻ vẫn có thể nhập máy chủ DoH bằng địa chỉ IP (vd `https://1.1.1.1/dns-query`). Chính sách dưới đây tắt hẳn DoH, và trẻ không bật lại được vì mục cài đặt bị khóa với dòng "managed by your organization":
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v DnsOverHttpsMode /t REG_SZ /d off /f
+```
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v DnsOverHttpsMode /t REG_SZ /d off /f
+```
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /v Enabled /t REG_DWORD /d 0 /f
+```
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /v Locked /t REG_DWORD /d 1 /f
+```
+
+Kiểm tra: mở `chrome://policy` hoặc `edge://policy` thấy `DnsOverHttpsMode = off`; Firefox mở `about:policies`. Khi gỡ agent thì xóa các khóa này: `reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v DnsOverHttpsMode /f`, làm tương tự với Edge, và `reg delete "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /f`.
 
 Tray UI: service tự mở `tray_ui.py` (bằng `pythonw.exe`) trong phiên của người đang ngồi trước máy, kể cả tài khoản bố mẹ, và mở lại nếu bị tắt, nên không cần shortcut Startup. Chạy `console` thì phải tự mở `python tray_ui.py`.
 Tài khoản của trẻ **không** được thuộc nhóm Administrators.
@@ -345,7 +366,8 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Khóa máy do Tray UI gọi `LockWorkStation`. Trẻ tắt Tray UI thì service (SYSTEM) mở lại nó, tối đa 1 lần / 30 giây, bằng `CreateProcessAsUser` với quyền của người đang dùng máy. Nếu lúc đó máy đang khóa, service khóa Windows (`rundll32 user32.dll,LockWorkStation`) 10 giây/lần tới khi Tray UI chạy lại. Agent nhận ra Tray UI bị tắt chậm nhất 15 giây (`UI_TIMEOUT`). Đã kiểm bằng `test_tray_guard.py` và chạy `CreateProcessAsUser` bằng token của chính người dùng; chưa thử khi chạy thật dạng service (SYSTEM). Chạy `console` thì không tự khóa, để không khóa máy lúc lập trình hay chạy script đo.
 - Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ (chỉ dựa vào idle).
 - Chỉnh đồng hồ **tiến** 1 ngày sẽ được quota mới (lùi thì không). Đổi giờ Windows cần quyền Administrators nên trẻ (tài khoản thường) không tự làm được; muốn chặn hẳn thì phải đối chiếu giờ server.
-- DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được DoH (DNS qua HTTPS) hay khi trẻ tự đổi DNS (cần quyền admin).
+- DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được khi trẻ tự đổi DNS (cần quyền admin).
+- DoH, proxy, VPN (M3 mục 2, 4): agent luôn chặn 46 tên miền trong mục `bypass` của `blocked_domains.json` (máy chủ DoH, tên miền báo Firefox tắt DoH `use-application-dns.net`, web proxy, trang VPN); mục này nằm ngoài 6 nhóm. Chính sách `DnsOverHttpsMode=off` (mục 5) tắt DoH trong Chrome, Edge và Firefox. Vẫn còn lọt: trình duyệt hay ứng dụng khác dùng DoH bằng địa chỉ IP, web proxy và VPN chưa có trong danh sách, VPN đã cài sẵn nối bằng địa chỉ IP, và proxy tự phân giải tên miền ở phía nó. Muốn chặn theo IP thì cần tường lửa (WFP), hiện chưa làm. Các lệnh `reg add` chưa chạy thử trên máy thật.
 - Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry, nên ai đọc được khóa thì tự ký được policy giả. Nên đổi sang chữ ký khóa công khai (Ed25519).
 - Token thiết bị chỉ được bảo vệ khi đã chạy lệnh `icacls` cho thư mục `private` (mục 5); quên bước này thì trẻ vẫn đọc được `agent_cache.db`.
 - Server dựng lại từ đầu (policy_version quay về 1) thì agent bỏ qua vì phiên bản nhỏ hơn bản đang có.

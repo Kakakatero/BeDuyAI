@@ -17,7 +17,7 @@
 | Phần | AI làm | Trí làm |
 |---|---|---|
 | Code agent: `agent_service.py`, `dns_proxy.py`, `quota_manager.py`, `app_monitor.py`, `local_cache.py`, `offline_handler.py`, `websocket_client.py`, `tray_ui.py`, `templates/` | Viết code theo yêu cầu từng phase | Đọc hiểu quota_manager.py, dns_proxy.py, phần ghép đôi trong offline_handler.py. Tự chạy agent và ghép đôi với web |
-| Test: `test_rules.py`, `test_offline_handler.py`, `test_tls.py`, `test_wipe_data.py`, `test_private_data.py`, `test_tray_guard.py` (43 test) | Viết test; từ 04/12 viết test trước rồi mới viết code | Chạy test, đọc kết quả |
+| Test: `test_rules.py`, `test_offline_handler.py`, `test_tls.py`, `test_wipe_data.py`, `test_private_data.py`, `test_tray_guard.py`, `test_bypass.py` (59 test) | Viết test; từ 04/12 viết test trước rồi mới viết code | Chạy test, đọc kết quả |
 | Script đo `measure_dns.py`, `measure_resources.py`, `measure_with_server.py` và CSV trong `docs/measurements/` | Viết script, chạy đo trên máy Trí, kiểm số liệu có hợp lý không | Cho phép chạy; Đã đọc 4 file .txt kết quả, đối chiếu số trong M2 với file đo |
 | Tài liệu: `agent/README.md`, nháp M2, M6, file này | Soạn | Đã đọc README mục 1–5, M2, M6 |
 | Rà soát: tiến độ GitHub, đối chiếu giao thức với server của Trình, tin nhắn cho Trình | Đề xuất, soạn sẵn | Quyết định gửi hay không |
@@ -25,7 +25,7 @@
 
 ## 4. Kiểm chứng phần AI viết
 
-- 43 test tự động (`cd agent && python -m pytest`) đều qua ngày 05/12.
+- 59 test tự động (`cd agent && python -m pytest`) đều qua ngày 05/12.
 - Với `wipe_data`, thư mục `private` và phần xử lý khi Tray UI tắt, test được viết trước và chạy cho đỏ rồi mới viết code.
 - Để chắc test bắt được lỗi, AI cố ý sửa sai code trong một bản sao rồi chạy test: tắt kiểm chứng chỉ thì 5/6 test TLS đỏ, và cả bốn kiểu phá `wipe_data` đều bị test bắt.
 - Chạy thật với server của Trình: ngày 22/11 và 29/11 chạy luồng web → ghép đôi → agent → web. Ngày 04/12 chạy server của Trình (bản `main`) trên máy Trí để đo lệnh khẩn, policy, `wipe_data`, tắt server, tắt agent.
