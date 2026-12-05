@@ -197,6 +197,12 @@ sc failure BeDuyAIAgent reset= 86400 actions= restart/5000/restart/5000/restart/
 sc config BeDuyAIAgent start= auto
 ```
 
+Cho service chạy cả trong Safe Mode with Networking (M3 mục 5). Safe Mode chỉ bật những service có tên trong `SafeBoot`; không có khóa này thì trẻ vào Safe Mode là không bị đếm giờ, không bị đóng app:
+
+```bash
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\BeDuyAIAgent" /ve /t REG_SZ /d Service /f
+```
+
 ```bash
 python agent_service.py start
 ```
@@ -238,7 +244,7 @@ Kiểm tra: mở `chrome://policy` hoặc `edge://policy` thấy `DnsOverHttpsMo
 Tray UI: service tự mở `tray_ui.py` (bằng `pythonw.exe`) trong phiên của người đang ngồi trước máy, kể cả tài khoản bố mẹ, và mở lại nếu bị tắt, nên không cần shortcut Startup. Chạy `console` thì phải tự mở `python tray_ui.py`.
 Tài khoản của trẻ **không** được thuộc nhóm Administrators.
 
-Log: `C:\ProgramData\BeDuyAI\private\agent.log` (mỗi nửa đêm sang file mới, giữ 90 ngày; lệnh `wipe_data` xóa hết). Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`.
+Log: `C:\ProgramData\BeDuyAI\private\agent.log` (mỗi nửa đêm sang file mới, giữ 90 ngày; lệnh `wipe_data` xóa hết). Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`, xóa khóa Safe Mode: `reg delete "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\BeDuyAIAgent" /f`.
 
 ## 6. Hợp đồng dữ liệu với server (đã chạy thử với server của Trình ngày 22/11)
 
