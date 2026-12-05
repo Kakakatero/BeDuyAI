@@ -7,134 +7,218 @@
 ![Python](https://img.shields.io/badge/Python-3.11-4d587d?style=flat-square)
 ![FastAPI](https://img.shields.io/badge/FastAPI-server-4d587d?style=flat-square)
 ![SQLite](https://img.shields.io/badge/SQLite-database-4d587d?style=flat-square)
-![Tests](https://img.shields.io/badge/pytest-45%20passed-2e9d6a?style=flat-square)
+![Tests](https://img.shields.io/badge/pytest-80%20passed-2e9d6a?style=flat-square)
 
 </div>
 
-Đồ án môn Mạng máy tính của nhóm Trình, Duy, Trí.
-Repo này là **máy chủ** (FastAPI + SQLite) và **giao diện web của cha mẹ**: máy chủ nhận sự kiện từ máy của trẻ, giữ chính sách do cha mẹ đặt, ký chính sách trước khi gửi xuống, và ghi nhật ký kiểm toán.
+Đồ án môn Mạng máy tính của nhóm Trình, Duy, Trí. Công cụ đồng hành, không phải phần mềm theo dõi lén: trẻ luôn thấy biểu tượng của chương trình và được xem cha mẹ đã thay đổi gì.
+
+Nhánh `main` chứa **máy chủ** (FastAPI + SQLite) và **giao diện web**. Agent chạy trên máy Windows của trẻ nằm ở nhánh [`agent`](https://github.com/Katero135/beduyai/tree/agent), hướng dẫn riêng trong `agent/README.md`.
+
+## Tài khoản demo
+
+Tạo bằng `python scripts/seed_demo.py` (xem mục Cài đặt, bước 5).
+
+| Vai trò | Email | Mật khẩu | Thấy gì |
+|---|---|---|---|
+| Phụ huynh | `demo@beduyai.local` | `demo-phuhuynh-2026` | Luật 90 phút ngày thường, 150 phút cuối tuần; máy mẫu `may-demo-cua-an` với 7 ngày sự kiện |
+| Trẻ (chỉ xem) | `be-an@beduyai.local` | `demo-be-an-2026` | "Hôm nay em đã dùng gì" và nhật ký thay đổi của cha mẹ |
+
+Các tài khoản này chỉ dùng để thử trên máy của bạn. Máy mẫu không có agent thật nối vào nên luôn hiện ngoại tuyến.
 
 ## Kiến trúc
 
 ![Sơ đồ kiến trúc BeDuyAI](docs/so-do-kien-truc.png)
 
-Máy trẻ chạy một Windows Service (đếm giờ, chặn ứng dụng, DNS proxy) cùng giao diện nhỏ cho con.
-Máy chủ giữ chính sách và dữ liệu. Cha mẹ cấu hình và xem báo cáo trên Dashboard web.
+Ba vai, mỗi vai một việc:
 
-### Các máy nói chuyện với nhau thế nào
+- **Dashboard** (trình duyệt của cha mẹ): đặt luật, ra lệnh, xem báo cáo.
+- **Máy chủ**: lưu luật và sự kiện, **ký** luật và lệnh, ghi nhật ký kiểm toán. Máy chủ không bao giờ tự gọi vào máy trẻ.
+- **Agent** (Windows Service trên máy trẻ): chủ động gọi ra máy chủ lấy luật mỗi 60 giây, giữ một đường WebSocket mở để nhận lệnh khẩn, kiểm chữ ký rồi mới thực thi.
 
 ![Luồng kết nối giữa phụ huynh, máy chủ và agent](docs/so-do-ket-noi.png)
 
-Ba thứ dễ nhầm với nhau:
+Các loại "mã" dễ nhầm với nhau:
 
-- **Mã ghép đôi** (8 ký tự, sống 10 phút, dùng một lần): cho máy chủ biết máy trẻ thuộc nhà nào, để agent không cần biết mật khẩu cha mẹ.
-- **Token thiết bị** (access 15 phút, refresh 30 ngày, refresh dùng một lần): chứng minh "tôi là máy đã ghép đôi" mỗi lần agent gọi.
-- **Chữ ký HMAC-SHA256**: chứng minh chính sách đúng là của máy chủ và chưa bị sửa giữa đường.
+| Thứ | Dùng để | Ai giữ |
+|---|---|---|
+| Cookie phiên + mã CSRF | Chứng minh cha mẹ đã đăng nhập, và yêu cầu đến từ chính trang BeDuyAI | Trình duyệt |
+| Mã ghép đôi (8 ký tự, 10 phút, một lần) | Gắn máy trẻ với tài khoản cha mẹ mà agent không cần biết mật khẩu | Cha mẹ đọc cho agent |
+| Token thiết bị (access 15 phút, refresh 30 ngày) | Chứng minh "tôi là máy đã ghép đôi" | Agent |
+| Chữ ký HMAC-SHA256 | Chứng minh luật và lệnh đúng của máy chủ, chưa bị sửa | Máy chủ ký, agent kiểm |
+| Chứng chỉ TLS của nhóm | Mã hóa đường truyền, agent chỉ tin máy chủ của nhóm | Máy chủ đưa ra, agent ghim `ca.crt` |
 
-Chi tiết cho người viết agent nằm trong [docs/GIAO-TIEP-AGENT.md](docs/GIAO-TIEP-AGENT.md).
+Chi tiết giao thức cho người viết agent: [docs/GIAO-TIEP-AGENT.md](docs/GIAO-TIEP-AGENT.md).
 
 ## Đã có trong máy chủ
 
-| | Chức năng |
+| Nhóm | Chức năng |
 |---|---|
-| Tài khoản | Đăng ký, đăng nhập; mật khẩu **băm bằng Argon2id** (có salt) |
-| Phiên đăng nhập | Cookie `HttpOnly`, `SameSite=Lax`, hạn 12 giờ; đăng xuất hủy phiên phía máy chủ |
-| Phân quyền | Mỗi phụ huynh chỉ thấy dữ liệu của thiết bị mình (sai thì `403`) |
-| Ghép đôi thiết bị | Mã 8 ký tự, hạn 10 phút, dùng một lần, lưu dạng băm |
-| Token thiết bị | Access 15 phút, refresh 30 ngày xoay vòng (mỗi refresh dùng một lần) |
-| Chính sách | Giờ ngày thường/cuối tuần, lịch 7×48, chặn tên miền; `policy_version` tăng sau mỗi lần sửa |
-| Chữ ký chính sách | HMAC-SHA256 trên JSON chuẩn hóa; agent tự kiểm tra, sửa một ký tự là lệch |
-| Sự kiện | Đúng 7 trường theo đề, 9 loại `type`; gửi theo lô tối đa 100, chống trùng bằng `event_id` |
-| Nhịp tim | Mỗi lần agent hỏi chính sách ghi lại giờ vừa thấy và phiên bản đang áp; quá 90 giây là ngoại tuyến |
-| Kiểm toán | Ghi đăng nhập, thêm thiết bị, sửa chính sách, tạo mã ghép đôi, ghép đôi |
-| Giao diện | Dashboard cha mẹ và góc của con, phục vụ ngay tại `/` |
+| Tài khoản | Mật khẩu ≥10 ký tự, băm Argon2id; khóa 15 phút sau 5 lần sai; giới hạn số lần sai theo IP |
+| Phiên | Cookie `HttpOnly`, `SameSite=Lax`, `Secure` khi chạy https, hạn 12 giờ; đăng xuất hủy phiên phía máy chủ; mã CSRF cho mọi thao tác ghi |
+| Vai trò | Phụ huynh tạo tài khoản chỉ-xem cho con; tài khoản trẻ bị từ chối ở mọi đường của phụ huynh |
+| Phân quyền | Kiểm chủ sở hữu ngay trong câu truy vấn (chống IDOR): máy của nhà khác trả `404` |
+| Ghép đôi | Mã 8 ký tự, 10 phút, dùng một lần, lưu dạng băm; tiêu thụ mã trong một giao dịch |
+| Token thiết bị | Access 15 phút, refresh 30 ngày xoay vòng; gỡ máy là thu hồi token và cắt WebSocket |
+| Chính sách | Giờ ngày thường/cuối tuần, lịch 7×48, chặn tên miền; có phiên bản và chữ ký HMAC |
+| Lệnh khẩn | WebSocket `/ws/agent`: `lock_now`, `add_time`, `wipe_data`, có chữ ký; máy mất mạng thì lệnh nằm chờ, nối lại gửi bù |
+| Sự kiện | Đúng 7 trường theo đề; gửi theo lô tối đa 100, chống trùng bằng `event_id` |
+| Báo cáo | Theo ngày/tuần (giờ Việt Nam), top 10 ứng dụng và tên miền, số lần chặn, yêu cầu của trẻ; xuất CSV có chặn chèn công thức |
+| Dữ liệu | Tự xóa sau 90 ngày; nút "xóa dữ liệu của con" xóa trên máy chủ và ra lệnh agent xóa bộ đệm |
+| Kiểm toán | Ai, lúc nào, IP nào, giá trị cũ và mới; trẻ được xem phần thay đổi của cha mẹ |
+| Kênh truyền | Chạy được bằng https/wss, TLS 1.2 trở lên, CA tự ký cho phòng lab |
 
-## Chạy thử
+## Cài đặt (khoảng 15 phút)
+
+Cần Python 3.11 và Git.
+
+**1. Lấy mã nguồn**
 
 ```bash
 git clone https://github.com/Katero135/beduyai.git
 cd beduyai
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env             # rồi điền khóa ký chính sách, xem bên dưới
-uvicorn main:app --reload
 ```
 
-Máy chủ chạy ở <http://127.0.0.1:8000>. Giao diện cha mẹ ở trang chủ, trang thử API ở <http://127.0.0.1:8000/docs>.
-
-**Khóa ký chính sách.** Tạo một chuỗi ngẫu nhiên và dán vào `.env`:
+**2. Môi trường ảo và thư viện**
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+**3. Khóa ký chính sách**
+
+```bash
+cp .env.example .env               # Windows: copy .env.example .env
 python3 -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-```
-BEDUYAI_POLICY_KEY=<chuỗi vừa tạo>
-```
+Mở `.env`, dán chuỗi vừa in vào sau `BEDUYAI_POLICY_KEY=`. Agent phải đặt **cùng giá trị** trong biến môi trường `BEDUYAI_POLICY_KEY`. File `.env` nằm trong `.gitignore`, không bao giờ đưa lên Git.
 
-Agent phải đặt **cùng giá trị** này trong biến môi trường `BEDUYAI_POLICY_KEY`. File `.env` đã nằm trong `.gitignore`, không đưa lên Git. Thiếu khóa thì máy chủ vẫn chạy nhưng `GET /agent/policy` trả `500`.
-
-Cho máy khác trong cùng mạng (máy Windows của trẻ) gọi tới được:
+**4. Kiểm thử**
 
 ```bash
-uvicorn main:app --host 0.0.0.0 --port 8000
+pytest -q
 ```
 
-### Thử nhanh bằng `curl`
+Phải ra `80 passed`. Kiểm thử dùng cơ sở dữ liệu tạm và khóa thử riêng, không đụng `beduyai.db` hay `.env`.
+
+**5. Tạo tài khoản demo**
 
 ```bash
-# 1. Đăng ký và đăng nhập (-c lưu cookie vào cookies.txt)
-curl -X POST http://127.0.0.1:8000/register -H "Content-Type: application/json" \
-  -d '{"email":"me@test.com","password":"matkhau123"}'
+python scripts/seed_demo.py
+```
+
+**6. Chạy máy chủ**
+
+```bash
+uvicorn main:app --port 8000
+```
+
+Mở <http://127.0.0.1:8000>, đăng nhập bằng tài khoản demo. Trang thử API ở <http://127.0.0.1:8000/docs>.
+
+**7. Thử trọn luồng không cần máy Windows**
+
+Để máy chủ chạy, mở cửa sổ khác:
+
+```bash
+python scripts/gia_lap_agent.py
+```
+
+Script đóng vai cả cha mẹ lẫn agent: ghép đôi, lấy luật và kiểm chữ ký, gửi sự kiện, nhận lệnh khóa qua WebSocket. Kết quả mong đợi: `TẤT CẢ ĐỀU ĐÚNG: 12 kiểm tra qua`.
+
+## Chạy bằng https (cho agent trên máy khác)
+
+Đề cho phép CA tự ký trong phòng lab. Tạo CA của nhóm một lần:
+
+```bash
+mkdir -p certs && cd certs
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout ca.key -out ca.crt \
+  -subj "/CN=BeDuyAI Lab CA" \
+  -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -newkey rsa:2048 -nodes -keyout server.key -out server.csr -subj "/CN=beduyai-server"
+cd ..
+```
+
+Ký chứng chỉ máy chủ cho IP hiện tại (chạy lại mỗi khi đổi mạng; trên Linux/Windows truyền IP vào):
+
+```bash
+bash scripts/lam_lai_chung_chi.sh             # macOS tự lấy IP Wi-Fi
+bash scripts/lam_lai_chung_chi.sh 192.168.1.10
+```
+
+Chạy máy chủ cho máy khác trong mạng gọi vào:
+
+```bash
+BEDUYAI_COOKIE_SECURE=1 uvicorn main:app --host 0.0.0.0 --port 8443 \
+  --ssl-keyfile certs/server.key --ssl-certfile certs/server.crt
+```
+
+Chỉ gửi `certs/ca.crt` cho agent (file công khai). `ca.key` và `server.key` là khóa bí mật: thư mục `certs/` nằm trong `.gitignore`. Thử xong nhớ tắt máy chủ, vì `--host 0.0.0.0` mở nó ra cả mạng.
+
+Script giả lập cũng chạy được qua https:
+
+```bash
+BEDUYAI_CA_FILE=certs/ca.crt python scripts/gia_lap_agent.py https://127.0.0.1:8443
+```
+
+## Thử nhanh bằng `curl`
+
+Thao tác ghi cần header `X-CSRF-Token` lấy từ cookie `csrf_token` (đã lưu trong `cookies.txt` sau khi đăng nhập).
+
+```bash
+# Đăng nhập, lưu cookie
 curl -c cookies.txt -X POST http://127.0.0.1:8000/login -H "Content-Type: application/json" \
-  -d '{"email":"me@test.com","password":"matkhau123"}'
+  -d '{"email":"demo@beduyai.local","password":"demo-phuhuynh-2026"}'
+CSRF=$(awk '$6=="csrf_token"{print $7}' cookies.txt)
 
-# 2. Cha mẹ tạo mã ghép đôi (trả về mã 8 ký tự, sống 10 phút)
-curl -b cookies.txt -X POST http://127.0.0.1:8000/pairing-codes
+# Tạo mã ghép đôi
+curl -b cookies.txt -X POST http://127.0.0.1:8000/pairing-codes -H "X-CSRF-Token: $CSRF"
 
-# 3. "Máy của trẻ" dùng mã để ghép đôi (thay K7M2QX4P bằng mã ở bước 2), nhận về token
-curl -X POST http://127.0.0.1:8000/enroll -H "Content-Type: application/json" \
-  -d '{"code":"K7M2QX4P","device_id":"may-cua-an"}'
-
-# 4. Dùng access token (thay <TOKEN>) để lấy chính sách có chữ ký
-curl "http://127.0.0.1:8000/agent/policy?device_id=may-cua-an" -H "Authorization: Bearer <TOKEN>"
+# Xem báo cáo 7 ngày
+curl -b cookies.txt "http://127.0.0.1:8000/reports/summary?days=7"
 ```
 
-Mật khẩu trong ví dụ chỉ để thử. `cookies.txt` chứa mã phiên đăng nhập, không đưa lên Git (đã có trong `.gitignore`).
-
-## Kiểm thử
-
-```bash
-pytest -v
-```
-
-Kiểm thử dùng một file cơ sở dữ liệu tạm và một khóa thử riêng, không đụng vào `beduyai.db` hay `.env` của bạn.
+`cookies.txt` chứa mã phiên đăng nhập, không đưa lên Git.
 
 ## Các đường dẫn
 
-**Cha mẹ (trình duyệt, dùng cookie):**
+**Cha mẹ (cookie; thao tác ghi cần `X-CSRF-Token`):**
 
 | Phương thức | Đường dẫn | Việc làm |
 |---|---|---|
 | POST | `/register`, `/login`, `/logout` | Đăng ký, đăng nhập, đăng xuất |
-| GET, DELETE | `/me` | Xem mình là ai; xóa tài khoản |
-| GET, PUT | `/policy` | Xem và sửa chính sách; mỗi lần sửa `policy_version` tăng 1 |
-| POST | `/pairing-codes` | Tạo mã ghép đôi 8 ký tự, hạn 10 phút |
-| GET, POST | `/devices` | Xem thiết bị (có trạng thái trực tuyến); gán thủ công để thử |
-| DELETE | `/devices/{device_id}` | Gỡ thiết bị và sự kiện của nó |
-| GET, DELETE | `/events` | Xem sự kiện gần đây; xóa toàn bộ sự kiện |
-| GET | `/audit` | Xem nhật ký của chính mình |
+| GET, DELETE | `/me` | Xem mình là ai (kèm `role`); xóa tài khoản và toàn bộ dữ liệu |
+| GET, PUT | `/policy` | Xem và sửa chính sách |
+| POST | `/pairing-codes` | Tạo mã ghép đôi |
+| GET | `/devices` | Thiết bị, trạng thái trực tuyến, phiên bản luật đang áp |
+| DELETE | `/devices/{device_id}` | Gỡ thiết bị: xóa sự kiện, thu hồi token, cắt WebSocket |
+| POST | `/devices/{device_id}/commands` | Lệnh khẩn `lock_now` hoặc `add_time` (1–240 phút) |
+| GET | `/events` | Sự kiện gần đây |
+| DELETE | `/events` | Xóa toàn bộ dữ liệu của con, kèm lệnh `wipe_data` cho agent |
+| GET | `/reports/summary?days=7` | Báo cáo theo ngày, tuần, top 10, số lần chặn, yêu cầu của trẻ |
+| GET | `/reports/export.csv?days=7` | Xuất sự kiện ra CSV |
+| GET, POST | `/child-accounts` | Xem, tạo tài khoản chỉ-xem cho con |
+| DELETE | `/child-accounts/{id}` | Xóa tài khoản của con |
+| GET | `/audit` | Nhật ký kiểm toán |
 
-**Agent trên máy trẻ (dùng token thiết bị):**
+**Trẻ (tài khoản chỉ-xem):**
+
+| Phương thức | Đường dẫn | Việc làm |
+|---|---|---|
+| GET | `/child/today` | Hôm nay em đã dùng gì: giới hạn, ứng dụng, số lần bị chặn, số lần xin thêm giờ |
+| GET | `/child/audit` | Cha mẹ đã thay đổi gì, lúc nào |
+
+**Agent trên máy trẻ (token thiết bị):**
 
 | Phương thức | Đường dẫn | Xác thực | Việc làm |
 |---|---|---|---|
 | POST | `/enroll` | mã ghép đôi | Ghép đôi, nhận cặp token |
 | POST | `/token/refresh` | refresh token | Đổi cặp token mới |
-| GET | `/agent/policy` | Bearer | Lấy chính sách + chữ ký (cũng là nhịp tim) |
+| GET | `/agent/policy` | Bearer | Lấy chính sách có chữ ký (cũng là nhịp tim) |
 | POST | `/agent/events` | Bearer | Gửi sự kiện theo lô |
-| POST | `/heartbeat` | Bearer | Báo còn sống (không bắt buộc) |
+| WebSocket | `/ws/agent?device_id=…` | Bearer | Nhận lệnh khẩn có chữ ký, báo `processing` / `applied` / `failed` |
 
 Chung: `GET /health` kiểm tra máy chủ còn sống.
 
@@ -142,12 +226,17 @@ Chung: `GET /health` kiểm tra máy chủ còn sống.
 
 ```
 beduyai/
-├── main.py              # máy chủ FastAPI
-├── test_basic.py        # kiểm thử tự động
+├── main.py                    # máy chủ FastAPI
+├── test_basic.py              # 80 kiểm thử tự động
 ├── pytest.ini
 ├── requirements.txt
-├── .env.example         # mẫu cấu hình (khóa ký chính sách)
-├── dist/                # giao diện web cha mẹ và góc của con
+├── .env.example               # mẫu cấu hình (khóa ký chính sách)
+├── dist/                      # giao diện web của cha mẹ và của con
+├── scripts/
+│   ├── seed_demo.py           # tài khoản demo và dữ liệu mẫu
+│   ├── gia_lap_agent.py       # giả lập agent, thử trọn luồng
+│   ├── do_do_tre.py           # đo độ trễ lệnh khẩn (phụ lục M4)
+│   └── lam_lai_chung_chi.sh   # ký lại chứng chỉ máy chủ khi đổi mạng
 ├── docs/
 │   ├── so-do-kien-truc.png
 │   ├── so-do-ket-noi.png
@@ -155,25 +244,20 @@ beduyai/
 └── README.md
 ```
 
-## Tài khoản demo
+Không có trong Git: `.env`, `certs/`, `beduyai.db`, `cookies.txt`.
 
-Chưa có tài khoản dựng sẵn. Tự tạo bằng `POST /register` như ở phần thử nhanh.
+## Việc còn lại
 
-## Việc tiếp theo
-
-- [ ] WebSocket cho lệnh gấp (khóa ngay, cộng giờ, dưới 5 giây)
-- [ ] TLS 1.2+ và ghim chứng chỉ
-- [ ] Chống CSRF cho thao tác ghi, hạn chế số lần đoán mã ghép đôi
-- [ ] Mã hóa trường nhạy cảm (AES-GCM)
-- [ ] Tự xóa dữ liệu sau 90 ngày
-- [ ] Báo cáo tổng hợp từ sự kiện
-- [ ] Gắn bé (`child_id`) với thiết bị, chính sách theo từng bé
-- [ ] Tài khoản demo dựng sẵn (seed)
+- [ ] Agent gửi số phút đã dùng (`used_sec`) kèm nhịp tim; báo cáo theo ngày và màn hình của trẻ lấy từ đó
+- [ ] Mô hình 1 phụ huynh : n trẻ (bảng `children`, chính sách theo từng bé)
+- [ ] Mã hóa trường nhạy cảm bằng AES-GCM
+- [ ] Dashboard: màn hình báo cáo, màn hình cho trẻ, nút tạo mã ghép đôi gọi `/pairing-codes`
+- [ ] Giới hạn số lần đoán mã ghép đôi; vai trò `admin`
 
 ## Nhóm
 
 | Thành viên | Phụ trách |
 |---|---|
-| Trình | Máy chủ, mô hình dữ liệu, API, chính sách, tổng hợp báo cáo |
-| Duy | Giao diện web, nối API, báo cáo hiển thị |
-| Trí | Agent Windows, DNS, ứng dụng, đo hiệu năng |
+| Trình | Máy chủ, mô hình dữ liệu, API, bảo mật, lệnh khẩn, báo cáo |
+| Duy | Giao diện web, nối API, giao diện cho trẻ |
+| Trí | Agent Windows, DNS, chặn ứng dụng, đo hiệu năng |
