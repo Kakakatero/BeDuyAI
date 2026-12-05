@@ -82,9 +82,19 @@ with db() as conn:
         CREATE TABLE IF NOT EXISTS users (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             email TEXT UNIQUE,
-            password_hash TEXT
+            password_hash TEXT,
+            role TEXT NOT NULL DEFAULT 'parent',
+            parent_id INTEGER
         )
     """)
+    for col_sql in [
+        "ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'parent'",
+        "ALTER TABLE users ADD COLUMN parent_id INTEGER",
+    ]:
+        try:
+            conn.execute(col_sql)
+        except sqlite3.OperationalError:
+            pass
 
 ### Register và login - End
 
@@ -201,14 +211,14 @@ def load_policy(conn, owner_id):
 
 @app.get("/policy")
 def get_policy(request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     with db() as conn:
         return load_policy(conn, user["id"])
 
 
 @app.put("/policy")
 def put_policy(p: PolicyIn, request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     with db() as conn:
         current = load_policy(conn, user["id"])
         weekend = p.weekend_limit_minutes if p.weekend_limit_minutes is not None else current["weekend_limit_minutes"]
@@ -247,7 +257,7 @@ class Event(BaseModel):
 
 @app.post("/events")
 def receive_event(ev: Event, request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     with db() as conn:
         own = conn.execute(
             "SELECT 1 FROM devices WHERE device_id = ? AND owner_id = ?",
@@ -271,7 +281,7 @@ def receive_event(ev: Event, request: Request):
 
 @app.get("/events")
 def list_events(request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     with db() as conn:
         rows = conn.execute(
             "SELECT * FROM events WHERE device_id IN "
@@ -328,7 +338,7 @@ def current_user(request: Request):
         raise HTTPException(status_code=401, detail="Chưa đăng nhập")
     with db() as conn:
         row = conn.execute(
-            "SELECT users.id, users.email FROM sessions "
+            "SELECT users.id, users.email, users.role, users.parent_id FROM sessions "
             "JOIN users ON users.id = sessions.user_id "
             "WHERE sessions.token = ? AND sessions.expires_at > ?",
             (token, time.time()),
@@ -337,10 +347,16 @@ def current_user(request: Request):
         raise HTTPException(status_code=401, detail="Phiên không hợp lệ hoặc đã hết hạn")
     return row
 
+def current_parent(request: Request):
+    user = current_user(request)
+    if user["role"] != "parent":
+        raise HTTPException(status_code=403, detail="Tài khoản trẻ không có quyền truy cập")
+    return user
+
 @app.get("/me")
 def me(request: Request):
     user = current_user(request)
-    return {"email": user["email"]}
+    return {"email": user["email"], "role": user["role"]}
 
 @app.post("/logout")
 def logout(request: Request, response: Response):
@@ -356,7 +372,7 @@ class DeviceIn(BaseModel):
 
 @app.post("/devices")
 def add_device(d: DeviceIn, request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     try:
         with db() as conn:
             conn.execute(
@@ -370,7 +386,7 @@ def add_device(d: DeviceIn, request: Request):
 
 @app.get("/devices")
 def list_devices(request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     now = time.time()
     with db() as conn:
         rows = conn.execute(
@@ -390,7 +406,7 @@ def list_devices(request: Request):
 
 @app.delete("/devices/{device_id}")
 def remove_device(device_id: str, request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     with db() as conn:
         cur = conn.execute(
             "DELETE FROM devices WHERE device_id = ? AND owner_id = ?",
@@ -404,7 +420,7 @@ def remove_device(device_id: str, request: Request):
 
 @app.delete("/events")
 def clear_events(request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     with db() as conn:
         cur = conn.execute(
             "DELETE FROM events WHERE device_id IN "
@@ -416,7 +432,7 @@ def clear_events(request: Request):
 
 @app.delete("/me")
 def delete_account(request: Request, response: Response):
-    user = current_user(request)
+    user = current_parent(request)
     uid = user["id"]
     with db() as conn:
         conn.execute(
@@ -427,7 +443,12 @@ def delete_account(request: Request, response: Response):
         conn.execute("DELETE FROM devices WHERE owner_id = ?", (uid,))
         conn.execute("DELETE FROM policies WHERE owner_id = ?", (uid,))
         conn.execute("DELETE FROM audit_log WHERE user_id = ?", (uid,))
-        conn.execute("DELETE FROM sessions WHERE user_id = ?", (uid,))
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ? OR user_id IN "
+            "(SELECT id FROM users WHERE parent_id = ?)",
+            (uid, uid),
+        )
+        conn.execute("DELETE FROM users WHERE parent_id = ?", (uid,))
         conn.execute("DELETE FROM users WHERE id = ?", (uid,))
     response.delete_cookie("session")
     return {"account_deleted": True}
@@ -441,7 +462,7 @@ def audit(conn, user_id, action, detail=""):
 
 @app.get("/audit")
 def list_audit(request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     with db() as conn:
         rows = conn.execute(
             "SELECT ts, action, detail FROM audit_log "
@@ -546,7 +567,7 @@ def hash_code(code: str) -> str:
 
 @app.post("/pairing-codes")
 def create_pairing_code(request: Request):
-    user = current_user(request)
+    user = current_parent(request)
     code = "".join(secrets.choice(PAIRING_ALPHABET) for _ in range(8))
     with db() as conn:
         conn.execute(
@@ -695,3 +716,111 @@ def touch_device(conn, device_id, applied_version=None):
         conn.execute("UPDATE devices SET last_seen = ?, applied_version = ? WHERE device_id = ?",
                      (time.time(), applied_version, device_id))
 ### Nhịp tim - End
+
+### Tài khoản cho trẻ & Góc của con
+class ChildAccountIn(BaseModel):
+    email: str
+    password: str = Field(min_length=10)
+
+@app.post("/child-accounts")
+def create_child_account(c: ChildAccountIn, request: Request):
+    parent = current_parent(request)
+    try:
+        with db() as conn:
+            cur = conn.execute(
+                "INSERT INTO users (email, password_hash, role, parent_id) VALUES (?, ?, 'child', ?)",
+                (c.email, ph.hash(c.password), parent["id"]),
+            )
+            audit(conn, parent["id"], "child_account_created", c.email)
+            child_id = cur.lastrowid
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=409, detail="Email đã tồn tại")
+    return {"id": child_id, "email": c.email, "role": "child"}
+
+@app.get("/child-accounts")
+def list_child_accounts(request: Request):
+    parent = current_parent(request)
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, email FROM users WHERE parent_id = ? AND role = 'child' ORDER BY id",
+            (parent["id"],),
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+@app.delete("/child-accounts/{child_user_id}")
+def delete_child_account(child_user_id: int, request: Request):
+    parent = current_parent(request)
+    with db() as conn:
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (child_user_id,))
+        cur = conn.execute(
+            "DELETE FROM users WHERE id = ? AND parent_id = ? AND role = 'child'",
+            (child_user_id, parent["id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản con")
+        audit(conn, parent["id"], "child_account_removed", str(child_user_id))
+    return {"deleted": child_user_id}
+
+@app.get("/child/today")
+def child_today(request: Request):
+    user = current_user(request)
+    owner_id = user["parent_id"] if user["role"] == "child" else user["id"]
+    with db() as conn:
+        p = load_policy(conn, owner_id)
+        app_rows = conn.execute(
+            "SELECT subject, SUM(duration_sec) AS total_sec, COUNT(*) AS cnt "
+            "FROM events "
+            "WHERE device_id IN (SELECT device_id FROM devices WHERE owner_id = ?) "
+            "AND type IN ('app_start', 'app_stop') "
+            "GROUP BY subject ORDER BY total_sec DESC, cnt DESC LIMIT 5",
+            (owner_id,),
+        ).fetchall()
+        blocked_count_row = conn.execute(
+            "SELECT COUNT(*) AS cnt FROM events "
+            "WHERE device_id IN (SELECT device_id FROM devices WHERE owner_id = ?) "
+            "AND type IN ('blocked_app', 'blocked_domain')",
+            (owner_id,),
+        ).fetchone()
+        blocked_rows = conn.execute(
+            "SELECT ts, type, subject FROM events "
+            "WHERE device_id IN (SELECT device_id FROM devices WHERE owner_id = ?) "
+            "AND type IN ('blocked_app', 'blocked_domain') "
+            "ORDER BY id DESC LIMIT 10",
+            (owner_id,),
+        ).fetchall()
+        request_rows = conn.execute(
+            "SELECT ts, type, subject, duration_sec FROM events "
+            "WHERE device_id IN (SELECT device_id FROM devices WHERE owner_id = ?) "
+            "AND type IN ('unlock_request', 'override_granted') "
+            "ORDER BY id DESC LIMIT 10",
+            (owner_id,),
+        ).fetchall()
+    return {
+        "limit_minutes": p["daily_limit_minutes"],
+        "used_minutes": None,
+        "apps": [
+            {
+                "name": r["subject"],
+                "minutes": round((r["total_sec"] or 0) / 60),
+                "count": r["cnt"],
+            }
+            for r in app_rows
+        ],
+        "blocked_count": blocked_count_row["cnt"] if blocked_count_row else 0,
+        "blocked": [dict(r) for r in blocked_rows],
+        "requests": [dict(r) for r in request_rows],
+    }
+
+@app.get("/child/audit")
+def child_audit(request: Request):
+    user = current_user(request)
+    owner_id = user["parent_id"] if user["role"] == "child" else user["id"]
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT ts, action, detail FROM audit_log "
+            "WHERE user_id = ? AND action != 'login' "
+            "ORDER BY id DESC LIMIT 50",
+            (owner_id,),
+        ).fetchall()
+    return [dict(r) for r in rows]
+### Tài khoản cho trẻ & Góc của con - End

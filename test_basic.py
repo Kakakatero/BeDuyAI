@@ -404,3 +404,75 @@ def test_device_goes_offline_after_90_seconds():
         conn.execute("UPDATE devices SET last_seen = ? WHERE device_id = ?",
                      (time.time() - 200, "hb-dev5"))
     assert device_row(parent, "hb-dev5")["online"] is False
+
+
+def test_child_accounts_crud_and_password_length():
+    p = make_client("p_child@test.com")
+    assert p.get("/me").json()["role"] == "parent"
+    # Mật khẩu < 10 ký tự bị 422
+    r_short = p.post("/child-accounts", json={"email": "c1@test.com", "password": "123"})
+    assert r_short.status_code == 422
+    r_ok = p.post("/child-accounts", json={"email": "c1@test.com", "password": "matkhau1234"})
+    assert r_ok.status_code == 200
+    cid = r_ok.json()["id"]
+    assert r_ok.json()["role"] == "child"
+    listed = p.get("/child-accounts").json()
+    assert len(listed) == 1 and listed[0]["email"] == "c1@test.com"
+    assert p.delete(f"/child-accounts/{cid}").status_code == 200
+    assert p.get("/child-accounts").json() == []
+
+
+def test_child_login_today_audit_and_403_on_parent_routes():
+    p = make_client("p_child2@test.com")
+    p.post("/devices", json={"device_id": "dev-c1"})
+    p.put("/policy", json={"daily_limit_minutes": 90, "blocked_domains": ["roblox.com"]})
+    for i in range(6):
+        p.post("/events", json={
+            "ts": "2026-12-05T10:00:00Z", "device_id": "dev-c1", "child_id": "an",
+            "type": "app_start", "subject": f"app{i}.exe", "duration_sec": (i + 1) * 60, "policy_id": "1",
+        })
+    p.post("/events", json={
+        "ts": "2026-12-05T10:05:00Z", "device_id": "dev-c1", "child_id": "an",
+        "type": "blocked_domain", "subject": "roblox.com", "duration_sec": 0, "policy_id": "1",
+    })
+    p.post("/events", json={
+        "ts": "2026-12-05T10:06:00Z", "device_id": "dev-c1", "child_id": "an",
+        "type": "unlock_request", "subject": "Xin them 15p", "duration_sec": 0, "policy_id": "1",
+    })
+    assert p.post("/child-accounts", json={"email": "c2@test.com", "password": "matkhau1234"}).status_code == 200
+
+    c = TestClient(app)
+    assert c.post("/login", json={"email": "c2@test.com", "password": "matkhau1234"}).status_code == 200
+    assert c.get("/me").json() == {"email": "c2@test.com", "role": "child"}
+
+    today = c.get("/child/today").json()
+    assert today["limit_minutes"] == 90
+    assert today["used_minutes"] is None
+    assert len(today["apps"]) == 5
+    assert today["blocked_count"] == 1
+    assert len(today["blocked"]) == 1 and today["blocked"][0]["subject"] == "roblox.com"
+    assert len(today["requests"]) == 1 and today["requests"][0]["subject"] == "Xin them 15p"
+
+    c_audit = c.get("/child/audit").json()
+    actions = [row["action"] for row in c_audit]
+    assert "policy_updated" in actions
+    assert "login" not in actions
+
+    # Tài khoản trẻ gọi mọi đường của bố mẹ đều bị 403
+    for method, path, kw in [
+        ("get", "/policy", {}),
+        ("put", "/policy", {"json": {"daily_limit_minutes": 1000, "blocked_domains": []}}),
+        ("get", "/devices", {}),
+        ("post", "/devices", {"json": {"device_id": "x"}}),
+        ("delete", "/devices/dev-c1", {}),
+        ("get", "/events", {}),
+        ("post", "/events", {"json": {**EVENT, "device_id": "dev-c1"}}),
+        ("delete", "/events", {}),
+        ("post", "/pairing-codes", {}),
+        ("get", "/audit", {}),
+        ("get", "/child-accounts", {}),
+        ("post", "/child-accounts", {"json": {"email": "c3@test.com", "password": "matkhau1234"}}),
+        ("delete", "/child-accounts/1", {}),
+        ("delete", "/me", {}),
+    ]:
+        assert getattr(c, method)(path, **kw).status_code == 403, f"Expected 403 for {method} {path}"
