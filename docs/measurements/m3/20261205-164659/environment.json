@@ -1,0 +1,38 @@
+{
+  "source_commit": "7dc7274ee7f73cfeb8a6501527dd0f8c48348279",
+  "mode": "Technical Support filtered medium token, not a separate child account",
+  "service_installed": false,
+  "os_dns_changed": false,
+  "hosts_content_restored": true,
+  "packages_installed_in_existing_project_venv": {
+    "pystray": "0.19.5",
+    "Pillow": "13.0.0",
+    "pywebview": "6.2.1",
+    "pythonnet": "3.2.1",
+    "clr_loader": "0.3.1",
+    "bottle": "0.13.5",
+    "proxy_tools": "0.1.0",
+    "six": "1.17.0"
+  },
+  "source_sha256": {
+    "agent_service.py": "7ee541a253474b72d9a8754c99c4c607d84ebba7965238940d967e4586214daa",
+    "app_monitor.py": "a535be9fa7660d379a2d86d9a3b957920f1fe181d7e044bf97b161b51eba8dd8",
+    "dns_proxy.py": "d8052bdc28e139474bfd259dce440d5309b3ffcb9a88bd7b1667e30554f71d2b",
+    "local_cache.py": "345a45b8a3c90cf35ee5fdef67c35a34783576afc6365311457a9a35353d106f",
+    "measure_clock.py": "349caf5b4a16b3c028820555428c8917d13077bd172552106c3d5035636f03be",
+    "measure_dns.py": "a092b98c107021965f7ddf3db6ae46fc001f20caded90722e8044e997984a7ba",
+    "measure_f2.py": "ed10dc474aed7509bdbd44784b062869725190a531575a68816b0d5ef745d61d",
+    "measure_quota_accuracy.py": "4ef19c7084d2f726f581e1d6a104cba744d28f61c672c288e046a8af119c9513",
+    "measure_resources.py": "6ec6682c7465cc462f4f5018fb79915b91b45585ccbb8bddb1ee80795f5050ba",
+    "measure_with_server.py": "ddfcb0ccb13dee1fa04a80468f6d304e0cde44eca1dcb8687967206c66e70570",
+    "offline_handler.py": "85f0802799d16e2a69e2d736fc75a769ff509ceeead6996d91ba54245fe7fe70",
+    "quota_manager.py": "a7858743ae6186f9ea58095f9c1eebd72bcf1a6359a459ba10037bf9f26fa562",
+    "test_offline_handler.py": "62e33eed5ffe9444861c791be4843ec12b2b6ec2905468afdaad0bf6f1aad510",
+    "test_private_data.py": "e6eea1ac041b144fa0eadd6cba756a10026ab606c39e6930414b7a1ac1506862",
+    "test_rules.py": "b004b778b80b655830d554f140fa0a61092e351fa2020eb0e99a0808e7426dd6",
+    "test_tls.py": "a757754fe75650c24a724af6169d6935daf6149ac735affe86d1c9dbdc555c40",
+    "test_wipe_data.py": "fe1946ae63e437f3eb2927b08b0081922b1804322572b94849bf3efb13534ef3",
+    "tray_ui.py": "5314ef361fd2e02f433069ae44ac6eb327ef5db7083b9dd137f68c9b84f07d24",
+    "websocket_client.py": "85e204d07d0468b6a684519fabf5ea36fe053ea5ee37d9d0060c710ec9f20e7d"
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "time": "2026-12-05T16:46:58.704363+07:00",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "source_commit": "7dc7274ee7f73cfeb8a6501527dd0f8c48348279",
+  "mode": "real Agent DNS on isolated port, component AppMonitor; NOT Windows Service/child account",
+  "cases": {
+    "2": {
+      "status": "component_bypass_confirmed",
+      "doh_status": 0,
+      "answers": [
+        "57.144.64.1"
+      ],
+      "agent_queries": [],
+      "limit": "DoH HTTP API, not a browser with OS DNS redirected"
+    },
+    "3": {
+      "status": "partial_no_page_access_proven",
+      "ip": "57.145.18.1",
+      "http_status": 301,
+      "location": "https://57.145.18.1/",
+      "https_certificate_error": "[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: IP address mismatch, certificate is not valid for '57.145.18.1'. (_ssl.c:1077)",
+      "agent_queries": [],
+      "limit": "Direct IP HTTP/TLS; redirects not followed and certificate checks kept enabled"
+    },
+    "4": {
+      "status": "component_bypass_confirmed",
+      "http_status": 200,
+      "response_bytes": 367565,
+      "connect_requests": [
+        "CONNECT www.facebook.com:443 HTTP/1.1"
+      ],
+      "agent_queries": [],
+      "limit": "Local HTTP CONNECT proxy resolving upstream, not a VPN extension"
+    },
+    "9": {
+      "status": "renamed_real_process_blocked",
+      "pid": 9996,
+      "closed": [
+        {
+          "name": "hoc_bai_m3.exe",
+          "label": "M3 Ping",
+          "matched_by": "sha256",
+          "renamed": true,
+          "sha256": "e4224d18c3c96826e6f4240893fac02c8a1ff335ce92614fc8744369594dd468"
+        }
+      ],
+      "seconds": 6.367459600005532,
+      "limit": "Real process scanned by AppMonitor; not periodic service scan"
+    }
+  },
+  "dns_proxy": [
+    "127.0.0.1",
+    57368
+  ],
+  "baseline": {
+    "facebook.com": {
+      "rcode": 3,
+      "ms": 11.733099992852658
+    },
+    "www.facebook.com": {
+      "rcode": 3,
+      "ms": 2.916400000685826
+    },
+    "wikipedia.org": {
+      "rcode": 0,
+      "ms": 53.99670000770129
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "mode": "Technical Support filtered medium token, not a separate child account",
+  "cases": {
+    "environment": {
+      "is_admin": false,
+      "identity": "desktop-b420nqa\\technical support",
+      "service_present": {
+        "exit_code": 1,
+        "stdout": "",
+        "stderr": ""
+      }
+    },
+    "10": {
+      "status": "hosts_bypass_confirmed_on_this_machine",
+      "is_admin": false,
+      "test_domain": "m3-b1634c9127.beduyai.test",
+      "agent_rcode": 3,
+      "windows_resolved": "127.0.0.1",
+      "limit": "Reserved .test name; current filtered token, not a dedicated child account; Users has FullControl on hosts"
+    },
+    "12": {
+      "write_handle_opened": true,
+      "path": "D:\\BeDuyAI\\repo\\agent\\blocked_domains.json",
+      "unchanged": true,
+      "error": null,
+      "limit": "Actual access check using current filtered token, not a dedicated child account"
+    },
+    "1": {
+      "exit_code": 1,
+      "stdout": "WRITE_DENIED: Exception calling \"OpenSubKey\" with \"2\" argument(s): \"Requested registry access is not allowed.\"",
+      "stderr": ""
+    },
+    "8": {
+      "real_tray_polled_agent": true,
+      "tray_launcher_pid": 26360,
+      "tray_terminated": true,
+      "agent_state_after_lock": "locked",
+      "desktop_before": "Default",
+      "desktop_after": "Default",
+      "dns_rcode_after_tray_killed": 3,
+      "limit": "Real Agent console + real Tray in current session; SYSTEM service termination not tested"
+    }
+  },
+  "hosts_restored": true
+}

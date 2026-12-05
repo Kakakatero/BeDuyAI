@@ -1,0 +1,32 @@
+[
+  {
+    "Principal": "BUILTIN\\Users",
+    "Rights": "FullControl",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "NT AUTHORITY\\SYSTEM",
+    "Rights": "FullControl",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "BUILTIN\\Administrators",
+    "Rights": "FullControl",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "BUILTIN\\Users",
+    "Rights": "ReadAndExecute, Synchronize",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "APPLICATION PACKAGE AUTHORITY\\ALL APPLICATION PACKAGES",
+    "Rights": "ReadAndExecute, Synchronize",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "APPLICATION PACKAGE AUTHORITY\\ALL RESTRICTED APPLICATION PACKAGES",
+    "Rights": "ReadAndExecute, Synchronize",
+    "Type": "Allow"
+  }
+]
