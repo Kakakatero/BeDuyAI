@@ -168,6 +168,8 @@ Bắt gói bằng Wireshark: gói giữa trình duyệt và proxy đi trên loop
 
 ## 5. Cài thành Windows Service (cửa sổ Administrator)
 
+Chép thư mục `agent` vào `C:\Program Files\BeDuyAI\agent` và cài gói vào Python bản "for all users" (không dùng `.venv` trong repo). Service chạy dưới SYSTEM, nên ai sửa được file `.py`, `config.json`, `blocked_domains.json` hay gói Python của nó là gỡ được luật chặn và chạy code với quyền cao nhất máy. `C:\Program Files` chỉ cho nhóm Users đọc. Gốc ổ phụ như `D:\` thì Windows mặc định cho Users quyền ghi `(RX,W)`, nên không chạy service từ repo trên ổ D:. Kiểm bằng `icacls "C:\Program Files\BeDuyAI\agent"`: các dòng `BUILTIN\Users` chỉ được có quyền đọc `(RX)` hoặc `(GR,GE)`, không có `W`, `M` hay `F`.
+
 ```bash
 pywin32_postinstall -install
 ```
