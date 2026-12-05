@@ -960,3 +960,28 @@ def test_parent_manages_only_own_child_accounts(clean_ip):
     assert parent_b.get("/child-accounts").json() == []
     assert parent_a.delete(f"/child-accounts/{child_id}").status_code == 200
     assert login_as("be6@test.com", "matkhau-cua-be").status_code == 401
+
+# ---------- Dữ liệu mẫu (seed) ----------
+
+def test_seed_demo_creates_usable_demo_data():
+    import importlib
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent / "scripts"))
+    seed_demo = importlib.import_module("seed_demo")
+
+    first = seed_demo.seed()
+    assert first["child_created"] is True
+    assert first["events_stored"] > 50
+    again = seed_demo.seed()  # chạy lại không nhân đôi dữ liệu
+    assert again == {"child_created": False, "events_stored": 0}
+
+    parent = make_client(seed_demo.PARENT["email"], seed_demo.PARENT["password"])
+    body = parent.get("/reports/summary", params={"days": 7}).json()
+    assert body["top_apps"] and body["top_domains"]
+    assert body["blocked"]["total"] > 0
+    assert body["requests"]
+
+    child = TestClient(app)
+    assert child.post("/login", json=seed_demo.CHILD).status_code == 200
+    assert child.get("/child/today").status_code == 200
