@@ -1,0 +1,4 @@
+Command: .venv\Scripts\python.exe -m pytest -q agent --tb=short
+Date: 2026-12-05 (Asia/Saigon)
+Result: 37 passed in 8.05s
+Scope: existing agent unit tests; not proof that all M3 scenarios passed.

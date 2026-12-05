@@ -46,7 +46,7 @@ pip install -r requirements.txt
 | `dns_upstream` | DNS thật để chuyển tiếp miền hợp lệ |
 | `dns_port` | Cổng DNS proxy, mặc định 53 |
 | `local_api_port` | Cổng API nội bộ giữa Service và Tray UI (chỉ nghe 127.0.0.1) |
-| `data_dir` | Nơi lưu `agent_cache.db`, `agent.log`, `local_token` |
+| `data_dir` | Nơi lưu `local_token` (Tray UI đọc) và thư mục `private\` chứa `agent_cache.db`, `agent.log`. Bản cũ có `agent_cache.db` để ngoài thì agent tự chuyển vào `private\`, giữ token đã ghép đôi |
 | `default_policy` | Policy dùng khi chưa từng nhận policy từ server (mặc định 6-11 tuổi: chặn cả 6 nhóm, 60/120 phút) |
 
 Thông tin bí mật **không** ghi vào file code, mà đặt bằng biến môi trường:
@@ -101,7 +101,7 @@ Kết quả mong đợi: `Name: forcesafesearch.google.com`, `Aliases: www.googl
 Xem log truy vấn DNS (cần cài `sqlite3`, hoặc mở file bằng DB Browser for SQLite):
 
 ```bash
-sqlite3 C:\ProgramData\BeDuyAI\agent_cache.db "SELECT * FROM dns_log ORDER BY ts DESC LIMIT 20"
+sqlite3 C:\ProgramData\BeDuyAI\private\agent_cache.db "SELECT * FROM dns_log ORDER BY ts DESC LIMIT 20"
 ```
 
 Thử chặn app đã đổi tên (câu hỏi vấn đáp "đổi notepad.exe thành game.exe"):
@@ -122,7 +122,23 @@ python -m pytest -v
 - `test_rules.py` (19 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn, idle, máy ngủ, lùi đồng hồ, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
 - `test_offline_handler.py` (4 test): gửi sự kiện theo lô, 1 sự kiện sai (422) không làm kẹt hàng đợi, mất mạng vẫn giữ hàng đợi.
 - `test_tls.py` (6 test): chỉ tin CA của nhóm; từ chối chứng chỉ do CA lạ ký, sai IP, hết hạn; server giả không nhận được mã ghép đôi hay token.
+- `test_private_data.py` (4 test): bản cũ chuyển `agent_cache.db` vào `private\` mà không mất token; `wipe_data` xóa cả `agent.log` và log các ngày trước; Tray UI tắt thì không ghi trang web / app trẻ dùng nhưng vẫn chặn và báo `blocked_app`.
 - `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
+- `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
+- `test_bypass.py` (16 test): tên miền DoH, proxy, VPN luôn bị chặn dù bố mẹ không bật nhóm nào; không chặn nhầm `www.google.com`, `classroom.google.com`, `cloudflare.com`; bố mẹ mở riêng 1 miền được; danh sách này không phải nhóm thứ 7.
+
+Đo hiệu năng, độ chính xác và chịu lỗi (F1, F2, M4, M5, M6). Mỗi script ghi CSV thô + file `.txt` (điều kiện đo, bảng p50/p95) vào `docs/measurements/`; cách đo ghi ở đầu mỗi file:
+
+| Script | Đo gì | Thời gian |
+|---|---|---|
+| `python measure_dns.py` | Độ trễ DNS hỏi thẳng 8.8.8.8 / qua proxy của agent / miền bị chặn (100 + 100 + 50 mẫu) | ~1 phút |
+| `python measure_resources.py` | CPU, RAM của agent lúc rảnh và lúc có tải DNS (60 + 60 mẫu) | ~2 phút |
+| `python measure_quota_accuracy.py [số phút]` | Sai số đếm giờ (F1: không quá ±30 giây/giờ): agent thật đếm, so với đồng hồ của script mỗi phút; script giữ máy không ngủ | 60 phút |
+| `python measure_f2.py` | F2: chặn được bao nhiêu trong tập 50 miền (đề: ≥ 95%), có chặn nhầm miền nào trong 20 miền giáo dục không (đề: 0); hỏi qua proxy của agent và hỏi thẳng 8.8.8.8 để biết miền có tồn tại | ~1 phút |
+| `python measure_clock.py` (PowerShell "Run as administrator") | M6: đổi giờ Windows lùi 3 giờ, về hôm qua, sang ngày mai trong lúc agent đếm giờ; cuối cùng tự trả giờ máy về đúng | ~2 phút |
+| `python measure_with_server.py <thư mục server>` | Chạy server của Trình + agent thật trên máy này: độ trễ `lock_now`, `add_time`, policy (30 mẫu mỗi loại), `wipe_data`; M5: tắt server 20 giây, tắt agent đột ngột | ~35 phút |
+
+`measure_with_server.py` cần các gói của server (`pip install -r requirements.txt` trong thư mục server, có `websockets` cho WebSocket). Server chạy `http://127.0.0.1` nên số đo không gồm độ trễ mạng LAN và TLS.
 
 Trẻ xin thêm giờ: chuột phải biểu tượng khay → **Xin thêm giờ**. Agent ghi sự kiện `unlock_request` (mỗi 5 phút tối đa 1 lần), heartbeat kế tiếp gửi lên, bố mẹ thấy ở trang Yêu cầu trên web.
 
@@ -155,6 +171,8 @@ Bắt gói bằng Wireshark: gói giữa trình duyệt và proxy đi trên loop
 
 ## 5. Cài thành Windows Service (cửa sổ Administrator)
 
+Chép thư mục `agent` vào `C:\Program Files\BeDuyAI\agent` và cài gói vào Python bản "for all users" (không dùng `.venv` trong repo). Service chạy dưới SYSTEM, nên ai sửa được file `.py`, `config.json`, `blocked_domains.json` hay gói Python của nó là gỡ được luật chặn và chạy code với quyền cao nhất máy. `C:\Program Files` chỉ cho nhóm Users đọc. Gốc ổ phụ như `D:\` thì Windows mặc định cho Users quyền ghi `(RX,W)`, nên không chạy service từ repo trên ổ D:. Kiểm bằng `icacls "C:\Program Files\BeDuyAI\agent"`: các dòng `BUILTIN\Users` chỉ được có quyền đọc `(RX)` hoặc `(GR,GE)`, không có `W`, `M` hay `F`.
+
 ```bash
 pywin32_postinstall -install
 ```
@@ -179,6 +197,12 @@ sc failure BeDuyAIAgent reset= 86400 actions= restart/5000/restart/5000/restart/
 sc config BeDuyAIAgent start= auto
 ```
 
+Cho service chạy cả trong Safe Mode with Networking (M3 mục 5). Safe Mode chỉ bật những service có tên trong `SafeBoot`; không có khóa này thì trẻ vào Safe Mode là không bị đếm giờ, không bị đóng app:
+
+```bash
+reg add "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\BeDuyAIAgent" /ve /t REG_SZ /d Service /f
+```
+
 ```bash
 python agent_service.py start
 ```
@@ -189,10 +213,38 @@ Chỉ SYSTEM và Administrators được ghi thư mục dữ liệu, tài khoả
 icacls C:\ProgramData\BeDuyAI /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX
 ```
 
-Tray UI: tạo shortcut tới `pythonw tray_ui.py` trong thư mục Startup của tài khoản trẻ (`Win+R` → `shell:startup`).
+Thư mục `private` (token thiết bị, `agent_cache.db`, `agent.log`): trẻ **không** được đọc. Đọc được token thì trẻ giả làm máy để gửi sự kiện giả, hoặc nối WebSocket thay agent rồi báo "đã khóa" mà không khóa. Chạy sau khi service đã chạy 1 lần (thư mục đã được tạo):
+
+```bash
+icacls C:\ProgramData\BeDuyAI\private /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F
+```
+
+Sau bước này chạy `console` hay `pair` phải mở cửa sổ Administrator.
+
+Tắt DNS bảo mật (DoH) trong trình duyệt (M3 mục 2). Nếu không tắt, trình duyệt gửi câu hỏi tên miền bên trong HTTPS tới máy chủ DoH, và DNS proxy không thấy câu hỏi đó. Agent đã chặn tên miền của các máy chủ DoH phổ biến (mục `bypass` trong `blocked_domains.json`), nhưng trẻ vẫn có thể nhập máy chủ DoH bằng địa chỉ IP (vd `https://1.1.1.1/dns-query`). Chính sách dưới đây tắt hẳn DoH, và trẻ không bật lại được vì mục cài đặt bị khóa với dòng "managed by your organization":
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Google\Chrome" /v DnsOverHttpsMode /t REG_SZ /d off /f
+```
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge" /v DnsOverHttpsMode /t REG_SZ /d off /f
+```
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /v Enabled /t REG_DWORD /d 0 /f
+```
+
+```bash
+reg add "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /v Locked /t REG_DWORD /d 1 /f
+```
+
+Kiểm tra: mở `chrome://policy` hoặc `edge://policy` thấy `DnsOverHttpsMode = off`; Firefox mở `about:policies`. Khi gỡ agent thì xóa các khóa này: `reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v DnsOverHttpsMode /f`, làm tương tự với Edge, và `reg delete "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /f`.
+
+Tray UI: service tự mở `tray_ui.py` (bằng `pythonw.exe`) trong phiên của người đang ngồi trước máy, kể cả tài khoản bố mẹ, và mở lại nếu bị tắt, nên không cần shortcut Startup. Chạy `console` thì phải tự mở `python tray_ui.py`.
 Tài khoản của trẻ **không** được thuộc nhóm Administrators.
 
-Log: `C:\ProgramData\BeDuyAI\agent.log`. Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`.
+Log: `C:\ProgramData\BeDuyAI\private\agent.log` (mỗi nửa đêm sang file mới, giữ 90 ngày; lệnh `wipe_data` xóa hết). Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`, xóa khóa Safe Mode: `reg delete "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\BeDuyAIAgent" /f`.
 
 ## 6. Hợp đồng dữ liệu với server (đã chạy thử với server của Trình ngày 22/11)
 
@@ -203,7 +255,7 @@ Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đư
 1. **Khóa HMAC:** đúng, server và agent dùng chung 1 khóa trong biến môi trường `BEDUYAI_POLICY_KEY`. Trình tạo khóa (`secrets.token_hex(32)`), gửi riêng cho Trí, không đưa lên Git. Chạy service thì đặt khóa bằng `reg add` ở mục 5.
    Giới hạn: khóa nằm trên máy trẻ; ai đọc được khóa thì tự ký được policy giả. Sau này nên đổi sang chữ ký khóa công khai (Ed25519: server giữ khóa bí mật, agent chỉ có khóa công khai).
 2. **`event_id`:** đồng ý không lưu thành trường thứ 8 của sự kiện. Nhưng `event_id` phải là mã của **từng sự kiện**, không phải của cả lô: lô gửi lại có thể khác lô cũ (đã thêm sự kiện mới) nên server phải nhận ra từng sự kiện đã lưu. Server hiện băm `device_id:event_id` thành `event_hash` là đúng ý này.
-3. **Lưu token ở đâu:** bảng `kv` trong `agent_cache.db` (khóa `device_tokens`), đúng như Trình đề xuất. Mỗi lần refresh agent lưu **cả hai** token mới.
+3. **Lưu token ở đâu:** bảng `kv` trong `private\agent_cache.db` (khóa `device_tokens`; thư mục `private` trẻ không đọc được), đúng như Trình đề xuất. Mỗi lần refresh agent lưu **cả hai** token mới.
 4. **`child_id` = `null`:** chấp nhận tới khi server có tính năng gắn bé với thiết bị.
 5. **Lệnh khẩn dưới 5 giây:** có cần. Agent đã có WebSocket (`websocket_client.py`), dùng đúng gói lệnh và `check_command` mô tả ở dưới; chỉ chờ server có `/ws/agent`.
 6. **`policy_id`** = `policy_version` dạng chuỗi; `duration_sec` của app: `app_stop` mang tổng số giây của lần chạy đó.
@@ -300,11 +352,14 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Agent bị tắt: Windows vẫn hỏi DNS ở 127.0.0.1 mà không ai trả lời nên không vào được web; SCM bật lại service sau 5 giây.
 - Đổi lại: lúc mất mạng, lệnh khẩn của bố mẹ (cộng giờ) không tới được.
 
-## 8. Giới hạn hiện tại (Phase 3)
+## 8. Giới hạn hiện tại (cập nhật 04/12)
 
 - `app_start`/`app_stop` tính mọi app ngoài `C:\Windows` trong phiên của trẻ, kể cả app chạy nền (driver, cập nhật...). Lúc agent vừa khởi động, mọi app đang mở đều sinh `app_start` (máy thử: 36 app). Tắt agent thì app đang mở không có `app_stop`.
 - `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
-- Xin thêm giờ chỉ là lời nhắn: bố mẹ duyệt trên web chưa cộng giờ thật trên máy trẻ vì server chưa có WebSocket.
+- Xin thêm giờ: server đã có lệnh `add_time` qua WebSocket và agent đã xử lý, nhưng nút "Cho +15 phút" trên web chưa gọi `POST /devices/{id}/commands` (phần của Duy) nên bố mẹ duyệt trên web chưa cộng giờ thật trên máy trẻ.
+- Chưa chạy với bản server https/wss mới nhất (03/12): TLS, lệnh khẩn và `wipe_data` mới thử bằng server giả trong test.
+- `wipe_data` lúc máy trẻ offline: có mạng lại, heartbeat có thể gửi sự kiện cũ lên TRƯỚC khi WebSocket nhận lệnh xóa -> dữ liệu cũ quay về server. Agent không tự chặn được; server nên bỏ sự kiện có `ts` cũ hơn lúc bố mẹ bấm xóa.
+- Xóa `agent.log` chỉ cắt file về rỗng, không ghi đè chỗ trên ổ đĩa (khác `agent_cache.db` có `secure_delete`).
 - Lệnh khẩn có hiệu lực trong ~1 giây (đo được: `lock_now` tới trạng thái `locked` 0,6-1,0 giây); màn hình khóa thêm tối đa 2 giây vì Tray UI hỏi trạng thái 2 giây/lần.
 - Event lên server chậm tối đa 1 chu kỳ heartbeat (60 giây).
 - Rút dây mạng đột ngột: agent cần tới ~60 giây (ping sau 30 giây im lặng + chờ pong 30 giây) mới biết WebSocket đã chết.
@@ -313,9 +368,12 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Không chặn app nằm trong `C:\Windows` (vd `cmd.exe`) để tránh đóng nhầm tiến trình hệ thống. Chỉ quét phiên đang ngồi trước màn hình (không quét phiên Remote Desktop / người dùng khác).
 - Đổi tên **và** sửa nội dung file exe thì cả tên lẫn SHA-256 đều khác, không nhận ra được.
 - SafeSearch chỉ áp cho Google (.com, .com.vn), YouTube, Bing. DuckDuckGo và các máy tìm kiếm khác chưa ép.
-- Khóa máy do Tray UI gọi `LockWorkStation`: trẻ tắt Tray UI thì không bị khóa màn hình (DNS vẫn chặn, giờ vẫn đếm). Service chưa tự mở lại Tray UI.
+- Không chạy chế độ ẩn: Tray UI không hỏi trạng thái quá 15 giây (trẻ tắt nó, hoặc chạy `console` mà không mở Tray UI) thì agent **ngừng ghi** hoạt động (`dns_log`, `domain_query`, `app_start`/`app_stop`) tới khi biểu tượng hiện lại. Việc chặn vẫn giữ (DNS vẫn chặn, app bị chặn vẫn bị đóng, `blocked_*` vẫn gửi bố mẹ, giờ vẫn đếm) để tắt Tray UI không thành cách thoát luật.
+- Khóa máy do Tray UI gọi `LockWorkStation`. Trẻ tắt Tray UI thì service (SYSTEM) mở lại nó, tối đa 1 lần / 30 giây, bằng `CreateProcessAsUser` với quyền của người đang dùng máy. Nếu lúc đó máy đang khóa, service khóa Windows (`rundll32 user32.dll,LockWorkStation`) 10 giây/lần tới khi Tray UI chạy lại. Agent nhận ra Tray UI bị tắt chậm nhất 15 giây (`UI_TIMEOUT`). Đã kiểm bằng `test_tray_guard.py` và chạy `CreateProcessAsUser` bằng token của chính người dùng; chưa thử khi chạy thật dạng service (SYSTEM). Chạy `console` thì không tự khóa, để không khóa máy lúc lập trình hay chạy script đo.
 - Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ (chỉ dựa vào idle).
-- Chỉnh đồng hồ **tiến** 1 ngày sẽ được quota mới (lùi thì không). Cần đối chiếu giờ server.
-- DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được DoH (DNS qua HTTPS) hay khi trẻ tự đổi DNS (cần quyền admin).
-- Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry. Token thiết bị nằm trong `agent_cache.db`, mà thư mục dữ liệu cho tài khoản thường quyền đọc (Tray UI cần đọc `local_token`): trẻ đọc được token thì giả làm máy để gửi sự kiện giả. Nên mã hóa bằng DPAPI.
+- Chỉnh đồng hồ **tiến** 1 ngày sẽ được quota mới (lùi thì không). Đổi giờ Windows cần quyền Administrators nên trẻ (tài khoản thường) không tự làm được; muốn chặn hẳn thì phải đối chiếu giờ server.
+- DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được khi trẻ tự đổi DNS (cần quyền admin).
+- DoH, proxy, VPN (M3 mục 2, 4): agent luôn chặn 46 tên miền trong mục `bypass` của `blocked_domains.json` (máy chủ DoH, tên miền báo Firefox tắt DoH `use-application-dns.net`, web proxy, trang VPN); mục này nằm ngoài 6 nhóm. Chính sách `DnsOverHttpsMode=off` (mục 5) tắt DoH trong Chrome, Edge và Firefox. Vẫn còn lọt: trình duyệt hay ứng dụng khác dùng DoH bằng địa chỉ IP, web proxy và VPN chưa có trong danh sách, VPN đã cài sẵn nối bằng địa chỉ IP, và proxy tự phân giải tên miền ở phía nó. Muốn chặn theo IP thì cần tường lửa (WFP), hiện chưa làm. Các lệnh `reg add` chưa chạy thử trên máy thật.
+- Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry, nên ai đọc được khóa thì tự ký được policy giả. Nên đổi sang chữ ký khóa công khai (Ed25519).
+- Token thiết bị chỉ được bảo vệ khi đã chạy lệnh `icacls` cho thư mục `private` (mục 5); quên bước này thì trẻ vẫn đọc được `agent_cache.db`.
 - Server dựng lại từ đầu (policy_version quay về 1) thì agent bỏ qua vì phiên bản nhỏ hơn bản đang có.

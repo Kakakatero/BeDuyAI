@@ -1,5 +1,5 @@
 {
-  "list_version": 1,
+  "list_version": 2,
   "categories": {
     "social": {
       "label": "Mạng xã hội",
@@ -79,5 +79,21 @@
         "kick.com", "bigo.tv", "nimo.tv", "vtvgo.vn", "tv.apple.com"
       ]
     }
+  },
+  "bypass": {
+    "label": "Cách vượt chặn (DNS bảo mật, proxy, VPN)",
+    "note": "Luôn chặn, không thuộc 6 nhóm. Bố mẹ muốn mở miền nào thì thêm vào allowed_domains.",
+    "domains": [
+      "cloudflare-dns.com", "one.one.one.one", "dns.google", "dns.google.com", "quad9.net",
+      "doh.opendns.com", "doh.familyshield.opendns.com", "adguard-dns.com", "dns.adguard.com",
+      "dns-unfiltered.adguard.com", "nextdns.io", "cleanbrowsing.org", "dns.sb", "doh.pub",
+      "dns.alidns.com", "use-application-dns.net",
+      "croxyproxy.com", "croxyproxy.rocks", "proxysite.com", "kproxy.com", "hidester.com",
+      "hide.me", "hidemy.name", "4everproxy.com", "proxyium.com", "blockaway.net",
+      "nordvpn.com", "expressvpn.com", "protonvpn.com", "surfshark.com", "windscribe.com",
+      "tunnelbear.com", "hotspotshield.com", "cyberghostvpn.com", "privateinternetaccess.com",
+      "mullvad.net", "psiphon.ca", "psiphon3.com", "urban-vpn.com", "browsec.com", "hola.org",
+      "zenmate.com", "touchvpn.net", "vpnbook.com", "cloudflareclient.com", "torproject.org"
+    ]
   }
 }

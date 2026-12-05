@@ -1,0 +1,5 @@
+F1 - Sai số đếm giờ của agent
+Thời điểm: 2026-12-04 15:29:45 (giờ máy) | Windows-11-10.0.26300-SP0 | Python 3.14.0
+Thời gian đo: 3602 giây | agent đếm được: 3602 giây | trạng thái cuối: ok
+Lệch: -0.1 giây, quy ra -0.1 giây/giờ (đề: không quá ±30 giây/giờ) -> ĐẠT
+used_sec là số nguyên nên mỗi lần đọc lệch tối đa 1 giây; đồng hồ chuẩn là time.perf_counter() của script.

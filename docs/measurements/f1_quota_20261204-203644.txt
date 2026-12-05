@@ -1,0 +1,7 @@
+F1 - Sai số đếm giờ của agent
+Thời điểm: 2026-12-04 20:36:44 (giờ máy) | Windows-11-10.0.26300-SP0 | Python 3.14.0
+Thời gian đo: 3602 giây | agent đếm được: 3209 giây | trạng thái cuối: ok
+Lệch: -392.5 giây, quy ra -392.3 giây/giờ (đề: không quá ±30 giây/giờ) -> KHÔNG ĐẠT
+used_sec là số nguyên nên mỗi lần đọc lệch tối đa 1 giây; đồng hồ chuẩn là time.perf_counter() của script.
+
+Ghi chú: lượt đo này KHÔNG dùng làm kết quả F1. Máy ngủ từ 20:22:28 đến 20:29:08 (nhật ký Windows: Kernel-Power 42, Power-Troubleshooter 1), khoảng 400 giây, giữa phút 45 và phút 52,5. Đồng hồ của script vẫn chạy trong lúc ngủ, còn agent không tính lúc máy ngủ (mỗi giây cộng tối đa 5 giây) nên thiếu 393 giây. Lúc máy thức, lệch chỉ từ -1,2 đến +0,3 giây (phút 0-45) và giữ nguyên từ phút 52,5 tới 60. Lượt này dùng được làm bằng chứng M6: máy ngủ thật ~400 giây, agent không tính giây nào.

@@ -1,0 +1,15 @@
+M4 / M5 - Lệnh khẩn, policy, wipe_data, chịu lỗi (server thật của nhóm, chạy trên cùng máy)
+Thời điểm: 2026-12-04 19:29:07 (giờ máy) | Windows-11-10.0.26300-SP0 | Python 3.14.0
+Server: main.py trong D:\BeDuyAI\main-check (http, 127.0.0.1) | agent thật, heartbeat 60 giây | 30 lần mỗi phép đo
+
+Phép đo                    n  mất        p50        p95        max
+lock_now                  30    0      1.06s      1.10s      1.12s
+add_time                  30    0      1.05s      1.12s      1.17s
+policy                    29    1     27.94s     55.92s     56.25s
+
+wipe_data                    1.34s  agents_notified=['win-m4-d47cb9'], nhật ký bố mẹ có kết quả xóa=True
+m5_server_back_ws           19.11s  server tắt 20 giây; đo từ lúc bật lại tới khi lệnh tới agent ngay
+m5_offline_event_synced     37.19s  unlock_request sinh lúc mất server, trên server có 1 dòng
+m5_agent_restart_lock        3.25s  lệnh lúc agent tắt: pending; đo từ lúc bật lại agent tới khi máy khóa
+
+Ghi chú: mẫu policy 27 mất vì máy tính ngủ từ 18:50:12 đến 19:25:36 (nhật ký Windows: Kernel-Power 42 lúc ngủ, Power-Troubleshooter 1 lúc thức). Máy cũng ngủ từ 16:47:49 đến 18:47:51, rơi vào lúc script chờ ngẫu nhiên trước mẫu 25 nên không làm hỏng mẫu nào. Khi máy thức, agent tự đổi access token mới (đã hết hạn 15 phút) rồi áp dụng policy bình thường.
