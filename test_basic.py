@@ -928,11 +928,11 @@ def test_child_today_shows_own_family_only():
     body = child.get("/child/today").json()
     weekend = datetime.now(timezone(timedelta(hours=7))).weekday() >= 5
     assert body["limit_minutes"] == (150 if weekend else 90)
-    assert body["apps"][0] == {"subject": "game.exe", "minutes": 10.0}
+    assert body["apps"][0]["name"] == "game.exe" and body["apps"][0]["minutes"] == 10.0
     assert all(a["subject"] != "bimat.exe" for a in body["apps"])
     assert body["blocked_count"] == 2
-    assert body["requests"] == 1
-
+    assert len(body["requests"]) == 1
+    
 
 def test_child_sees_parent_changes_but_not_parent_logins():
     parent = make_client("cv4@test.com")

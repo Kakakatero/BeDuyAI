@@ -1382,7 +1382,7 @@ def delete_child_account(child_id: int, request: Request):
             raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản của trẻ")
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (child_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (child_id,))
-        audit(conn, parent["id"], "child_account_deleted", row["email"], ip=client_ip(request))
+        audit(conn, parent["id"], "child_account_removed", row["email"], ip=client_ip(request))
     return {"deleted": child_id}
 
 
@@ -1392,7 +1392,7 @@ CHILD_HIDDEN_ACTIONS = ("login", "login_failed", "login_locked", "registered")
 
 @app.get("/child/today")
 def child_today(request: Request):
-    """Màn hình 'Hôm nay em đã dùng gì': dữ liệu đơn giản, web của Duy vẽ thành hình."""
+    """Màn hình 'Hôm nay em đã dùng gì': chỉ tính hôm nay (giờ VN), dạng dữ liệu theo web của Duy."""
     child = child_user(request)
     parent_id = child["parent_id"]
     today = report_days(1)[0]
@@ -1401,13 +1401,18 @@ def child_today(request: Request):
         where = f"{scope} AND date(ts, '{TZ_SHIFT}') = ?"
         a = (*args, today)
         apps = conn.execute(
-            f"SELECT subject, SUM(duration_sec) AS sec FROM events WHERE {where} AND type = 'app_stop' "
-            f"GROUP BY subject ORDER BY sec DESC, subject LIMIT 5", a).fetchall()
+            f"SELECT subject, SUM(duration_sec) AS sec, COUNT(*) AS n FROM events "
+            f"WHERE {where} AND type = 'app_stop' "
+            f"GROUP BY subject ORDER BY sec DESC, n DESC, subject LIMIT 5", a).fetchall()
+        blocked_count = conn.execute(
+            f"SELECT COUNT(*) AS n FROM events WHERE {where} "
+            f"AND type IN ('blocked_app', 'blocked_domain')", a).fetchone()["n"]
         blocked = conn.execute(
-            f"SELECT subject, COUNT(*) AS n FROM events WHERE {where} "
-            f"AND type IN ('blocked_app', 'blocked_domain') GROUP BY subject ORDER BY n DESC, subject", a).fetchall()
-        requests_n = conn.execute(
-            f"SELECT COUNT(*) AS n FROM events WHERE {where} AND type = 'unlock_request'", a).fetchone()["n"]
+            f"SELECT ts, type, subject FROM events WHERE {where} "
+            f"AND type IN ('blocked_app', 'blocked_domain') ORDER BY ts DESC LIMIT 10", a).fetchall()
+        requests_ = conn.execute(
+            f"SELECT ts, type, subject FROM events WHERE {where} "
+            f"AND type IN ('unlock_request', 'override_granted') ORDER BY ts DESC LIMIT 10", a).fetchall()
         policy = load_policy(conn, parent_id)
     weekend = datetime.now(REPORT_TZ).weekday() >= 5
     limit = (policy.get("weekend_limit_minutes") if weekend else None) or policy["daily_limit_minutes"]
@@ -1415,10 +1420,11 @@ def child_today(request: Request):
         "date": today,
         "limit_minutes": limit,
         "used_minutes": None,  # chờ agent gửi used_sec (đang chốt với Trí)
-        "apps": [{"subject": r["subject"], "minutes": minutes(r["sec"])} for r in apps],
-        "blocked_count": sum(r["n"] for r in blocked),
-        "blocked": [{"subject": r["subject"], "count": r["n"]} for r in blocked[:5]],
-        "requests": requests_n,
+        "apps": [{"name": r["subject"], "subject": r["subject"],
+                  "minutes": minutes(r["sec"]), "count": r["n"]} for r in apps],
+        "blocked_count": blocked_count,
+        "blocked": [dict(r) for r in blocked],
+        "requests": [dict(r) for r in requests_],
     }
 
 
