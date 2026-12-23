@@ -1,0 +1,17 @@
+[
+  {
+    "InterfaceAlias": "Wi-Fi",
+    "AddressFamily": 2,
+    "ServerAddresses": [
+      "192.168.100.1"
+    ]
+  },
+  {
+    "InterfaceAlias": "Wi-Fi",
+    "AddressFamily": 23,
+    "ServerAddresses": [
+      "fd00:db80::1",
+      "fd00:db80::1"
+    ]
+  }
+]

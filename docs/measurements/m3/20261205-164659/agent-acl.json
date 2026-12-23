@@ -1,0 +1,27 @@
+[
+  {
+    "Principal": "DESKTOP-B420NQA\\Technical Support",
+    "Rights": "FullControl",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "CREATOR OWNER",
+    "Rights": "FullControl",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "NT AUTHORITY\\SYSTEM",
+    "Rights": "FullControl",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "BUILTIN\\Administrators",
+    "Rights": "FullControl",
+    "Type": "Allow"
+  },
+  {
+    "Principal": "BUILTIN\\Users",
+    "Rights": "Write, ReadAndExecute, Synchronize",
+    "Type": "Allow"
+  }
+]
