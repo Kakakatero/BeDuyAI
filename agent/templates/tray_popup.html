@@ -1,40 +1,43 @@
 <!doctype html>
 <!-- Popup cho trẻ. Các chữ bắt đầu bằng $ được tray_ui.py thay bằng dữ liệu thật.
-     Mở file này trực tiếp bằng trình duyệt để xem thử bố cục. -->
+     Giao diện dùng chung màu, chữ và ông mặt trời với web (dashboard/styles.css). -->
 <html lang="vi">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BeDuyAI</title>
+  <link rel="stylesheet" href="tray_fonts.css">
   <link rel="stylesheet" href="tray_style.css">
 </head>
 <body class="$state_class">
-  <main class="card">
-    <p class="brand">BeDuyAI</p>
-    <h1>Thời gian dùng máy hôm nay</h1>
+  <header class="bar">
+    <p class="logo">BeDuy<b>AI</b></p>
+    <p class="badge">$state_text</p>
+  </header>
 
-    <section class="ring" style="--p: $percent" aria-label="Thời gian còn lại">
-      <div class="ring-inner">
-        <strong>$remaining</strong>
-        <span>còn lại</span>
-      </div>
+  <main>
+    <section class="clock">
+      $sun
+      <p class="number">$big</p>
+      <p class="unit">$unit</p>
     </section>
 
-    <p class="badge">$state_text</p>
     <p class="reason">$reason</p>
 
-    <dl class="facts">
-      <dt>Đã dùng</dt>
-      <dd>$used / $limit</dd>
-      <dt>Vừa bị chặn</dt>
-      <dd>$blocked</dd>
-    </dl>
+    <section class="tile blue">
+      <div class="line"><span>Đã dùng hôm nay</span><strong>$used / $limit</strong></div>
+      <div class="progress"><i style="width: $used_percent%"></i></div>
+    </section>
 
-    <footer>
-      <p>Biểu tượng này luôn hiện để con biết máy đang được quản lý.
-         Quy tắc do bố mẹ đặt (phiên bản $policy_version).</p>
-      <p class="conn">$online</p>
-    </footer>
+    <section class="tile peach">
+      <span>Vừa bị chặn</span>
+      <p>$blocked</p>
+    </section>
   </main>
+
+  <footer>
+    <p>Cần thêm giờ? Bấm chuột phải vào ông mặt trời ở góc màn hình, chọn <b>Xin thêm giờ</b>.</p>
+    <p class="conn">$online</p>
+  </footer>
 </body>
 </html>

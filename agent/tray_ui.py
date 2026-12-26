@@ -18,6 +18,7 @@ Chạy: python tray_ui.py   (đặt vào Startup của tài khoản trẻ để 
 import ctypes
 import html
 import json
+import math
 import os
 import threading
 import time
@@ -39,7 +40,9 @@ POLL_SEC = 2
 # Không đi qua proxy của trình duyệt: 127.0.0.1 là chính máy này
 OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-COLORS = {"ok": "#4f9a5b", "warning": "#e09a2b", "grace": "#d9534f", "locked": "#d9534f", None: "#9aa39b"}
+# Màu ông mặt trời ở khay hệ thống: vàng = còn giờ, cam = sắp hết, đỏ cam = hết giờ/đang khóa, xám = mất kết nối
+COLORS = {"ok": "#ffc933", "warning": "#ff9a3d", "grace": "#f2683c", "locked": "#f2683c", None: "#c3cbdc"}
+INK = "#1b2447"
 STATE_TEXT = {
     "ok": "Đang dùng máy",
     "warning": "Sắp hết giờ",
@@ -118,36 +121,83 @@ def reason_text(status):
     return "Con vẫn còn thời gian dùng máy hôm nay."
 
 
+def remaining_text(status):
+    """Số lớn dưới ông mặt trời: tính bằng phút, còn dưới 1 phút thì tính bằng giây."""
+    if not status:
+        return "--", "chưa có số liệu"
+    seconds = int(status["remaining_sec"])
+    if 0 < seconds < 60:
+        return str(seconds), "giây còn lại hôm nay"
+    return str(seconds // 60), "phút còn lại hôm nay"
+
+
+def sun_svg(status):
+    """Ông mặt trời giống trên web: 12 tia tắt dần theo giờ đã dùng, hết giờ hoặc bị khóa thì ngủ."""
+    s = status or {}
+    lit = math.ceil(12 * min(1, s.get("remaining_sec", 0) / (s.get("limit_sec") or 1)))
+    rays = ""
+    for css_class in ("ray-o", "ray"):  # viền mực vẽ trước, màu cam vẽ đè lên
+        for i in range(12):
+            sin, cos = math.sin(i * math.pi / 6), math.cos(i * math.pi / 6)
+            rays += (f'<line class="{css_class}{"" if i < lit else " off"}" x1="{120 + 84 * sin:.1f}" y1="{120 - 84 * cos:.1f}"'
+                     f' x2="{120 + 108 * sin:.1f}" y2="{120 - 108 * cos:.1f}"/>')
+    if s.get("state") in ("ok", "warning"):
+        face = ('<circle class="eye" cx="101" cy="112" r="5.5"/><circle class="eye" cx="139" cy="112" r="5.5"/>'
+                '<path class="mouth" d="M102 133q18 20 36 0"/>')
+    else:
+        face = '<path class="mouth" d="M93 113q8 7 16 0M131 113q8 7 16 0M108 140h24"/>'
+    return (f'<svg viewBox="0 0 240 240" aria-hidden="true">{rays}<circle class="sun" cx="120" cy="120" r="64"/>'
+            f'<circle class="cheek" cx="88" cy="130" r="8"/><circle class="cheek" cx="152" cy="130" r="8"/>{face}</svg>')
+
+
 def render_popup(status):
     """Ghép dữ liệu vào templates/tray_popup.html (HTML + CSS thuần, không JavaScript)."""
     page = (AGENT_DIR / "templates" / "tray_popup.html").read_text("utf-8")
-    css = (AGENT_DIR / "templates" / "tray_style.css").read_text("utf-8")
     # File HTML có <link> để mở thử trực tiếp bằng trình duyệt; khi hiển thị thì nhúng CSS vào luôn
-    page = page.replace('<link rel="stylesheet" href="tray_style.css">', f"<style>{css}</style>")
+    for name in ("tray_fonts.css", "tray_style.css"):
+        css = (AGENT_DIR / "templates" / name).read_text("utf-8")
+        page = page.replace(f'<link rel="stylesheet" href="{name}">', f"<style>{css}</style>")
     s = status or {}
     blocked = s.get("last_blocked")
+    big, unit = remaining_text(status)
     values = {
         "state_class": s.get("state", "offline"),
         "state_text": STATE_TEXT[s.get("state")],
-        "remaining": format_duration(s["remaining_sec"]) if status else "--",
-        "percent": round(100 * s.get("remaining_sec", 0) / (s.get("limit_sec") or 1)),
-        "used": format_duration(s["used_sec"]) if status else "--",
-        "limit": format_duration(s["limit_sec"]) if status else "--",
+        "big": big,
+        "unit": unit,
+        "used_percent": min(100, round(100 * s.get("used_sec", 0) / (s.get("limit_sec") or 1))),
+        "used": int(s["used_sec"]) // 60 if status else "--",
+        "limit": f"{int(s['limit_sec']) // 60} phút" if status else "--",
         "reason": reason_text(status),
         "blocked": (f"{blocked['name']} - {blocked['reason']} (lúc {blocked['time']})"
                     if blocked else "Chưa có gì bị chặn."),
-        "policy_version": s.get("policy_version", "-"),
         "online": ("Đã kết nối máy chủ của bố mẹ." if s.get("online")
                    else "Chưa kết nối máy chủ, đang dùng quy tắc đã lưu trên máy."),
     }
     # html.escape: tên miền lạ không thể chèn thẻ HTML vào popup
-    return Template(page).safe_substitute({k: html.escape(str(v)) for k, v in values.items()})
+    values = {k: html.escape(str(v)) for k, v in values.items()}
+    values["sun"] = sun_svg(status)  # SVG tự vẽ, không chứa dữ liệu từ ngoài nên không escape
+    return Template(page).safe_substitute(values)
 
 
-def make_icon(color):
-    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    ImageDraw.Draw(image).ellipse((4, 4, 60, 60), fill=color)
-    return image
+def make_icon(state):
+    """Biểu tượng khay: ông mặt trời, đổi màu theo trạng thái. Vẽ to gấp 4 rồi thu nhỏ cho nét mịn."""
+    image = Image.new("RGBA", (256, 256), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    color = COLORS[state]
+    for i in range(8):
+        sin, cos = math.sin(i * math.pi / 4), math.cos(i * math.pi / 4)
+        draw.line((128 + 92 * sin, 128 - 92 * cos, 128 + 120 * sin, 128 - 120 * cos), fill=color, width=26)
+    draw.ellipse((46, 46, 210, 210), fill=color, outline=INK, width=14)
+    if state in ("ok", "warning"):
+        draw.ellipse((90, 98, 112, 120), fill=INK)
+        draw.ellipse((144, 98, 166, 120), fill=INK)
+        draw.arc((90, 100, 166, 170), 25, 155, fill=INK, width=14)
+    else:  # mặt ngủ
+        draw.line((84, 112, 112, 112), fill=INK, width=14)
+        draw.line((144, 112, 172, 112), fill=INK, width=14)
+        draw.line((108, 158, 148, 158), fill=INK, width=14)
+    return image.resize((64, 64), Image.LANCZOS)
 
 
 class TrayApp:
@@ -158,7 +208,7 @@ class TrayApp:
         self.window = webview.create_window("BeDuyAI", html=render_popup(None), width=380, height=660,
                                             resizable=False, hidden=True)
         self.window.events.closing += self.on_closing
-        self.icon = pystray.Icon("BeDuyAI", make_icon(COLORS[None]), "BeDuyAI", menu=pystray.Menu(
+        self.icon = pystray.Icon("BeDuyAI", make_icon(None), "BeDuyAI", menu=pystray.Menu(
             pystray.MenuItem("Xem chi tiết", self.show_popup, default=True),
             pystray.MenuItem("Xin thêm giờ", self.ask_for_time)))
 
@@ -188,7 +238,7 @@ class TrayApp:
         state = status["state"] if status else None
         if COLORS[state] != self.color:
             self.color = COLORS[state]
-            self.icon.icon = make_icon(self.color)
+            self.icon.icon = make_icon(state)
         self.icon.title = (f"BeDuyAI - còn {format_duration(status['remaining_sec'])}"
                            if status else STATE_TEXT[None])
         if not status:

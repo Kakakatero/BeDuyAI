@@ -1,106 +1,98 @@
-/* Style cho popup của trẻ - CSS thuần, tông xanh lá giống bản mẫu dashboard */
+/* Style cho popup của trẻ - CSS thuần, cùng bảng màu với web (dashboard/styles.css) */
 :root {
-  --bg: #f3f7f1;
-  --card: #ffffff;
-  --ink: #24352a;
-  --muted: #637368;
-  --track: #e3ebe0;
-  --accent: #4f9a5b;
+  --ink: #1b2447;
+  --ink-soft: #434d73;
+  --muted: #5b6684;
+  --sky: #eaf2ff;
+  --sky-deep: #d3e3ff;
+  --line: #c3d3f5;
+  --blue: #2f54e0;
+  --blue-soft: #7b96f0;
+  --blue-light: #e2e9ff;
+  --sun: #ffc933;
+  --sun-light: #fff2c2;
+  --orange: #ff7a3d;
+  --peach: #ffc2a6;
+  --peach-light: #ffe9de;
+  --badge-bg: #d9f4e6;
+  --badge-ink: #14724a;
+  --display: 'Baloo 2', 'Segoe UI', sans-serif;
+  --body: 'Be Vietnam Pro', 'Segoe UI', sans-serif;
 }
 
-/* Màu nhấn đổi theo trạng thái (class trên <body>) */
-.warning { --accent: #c9821c; }
+/* Nhãn trạng thái đổi màu theo class trên <body> */
+.warning { --badge-bg: #fff2c2; --badge-ink: #6e5200; }
 .grace,
-.locked { --accent: #c94440; }
-.offline { --accent: #8a948c; }
+.locked { --badge-bg: #ffe9de; --badge-ink: #b0302a; }
+.offline { --badge-bg: #e4e8f1; --badge-ink: #434d73; --sun: #dfe5f1; --peach: #cfd7e8; }
 
-* { box-sizing: border-box; }
+* { box-sizing: border-box; margin: 0; }
 
 body {
-  margin: 0;
-  padding: 16px;
-  background: var(--bg);
+  min-height: 100vh;
+  padding: 16px 18px 14px;
+  display: flex;
+  flex-direction: column;
+  background: var(--sky) radial-gradient(#cbdaf8 1.3px, transparent 1.5px) 0 0 / 26px 26px;
   color: var(--ink);
-  font: 15px/1.5 "Segoe UI", system-ui, sans-serif;
+  font: 400 14px/1.5 var(--body);
 }
 
-.card {
-  background: var(--card);
-  border-radius: 18px;
-  padding: 20px;
-  box-shadow: 0 2px 10px rgba(36, 53, 42, 0.08);
-  text-align: center;
-}
-
-.brand {
-  margin: 0;
-  color: var(--accent);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
-
-h1 {
-  margin: 0 0 16px;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-/* Vòng tròn thời gian: conic-gradient tô màu theo phần trăm còn lại (--p) */
-.ring {
-  width: 168px;
-  height: 168px;
-  margin: 0 auto;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: conic-gradient(var(--accent) calc(var(--p) * 1%), var(--track) 0);
-}
-
-.ring-inner {
-  width: 136px;
-  height: 136px;
-  border-radius: 50%;
-  background: var(--card);
-  display: grid;
-  place-content: center;
-}
-
-.ring-inner strong { font-size: 18px; }
-.ring-inner span { color: var(--muted); font-size: 13px; }
+.bar { display: flex; align-items: center; justify-content: space-between; }
+.logo { font: 600 24px/1.2 var(--display); }
+.logo b { color: var(--blue); font-weight: 600; }
 
 .badge {
-  display: inline-block;
-  margin: 16px 0 4px;
-  padding: 4px 12px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: #fff;
-  font-size: 13px;
+  padding: 3px 12px;
+  border: 2px solid currentColor;
+  border-radius: 99px;
+  background: var(--badge-bg);
+  color: var(--badge-ink);
+  font-size: 12.5px;
   font-weight: 600;
 }
 
-.reason { margin: 8px 0 16px; }
+main { flex: 1; display: grid; align-content: space-evenly; gap: 10px; }
 
-.facts {
-  margin: 0;
-  padding: 12px 14px;
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 6px 12px;
-  text-align: left;
-  font-size: 14px;
-  background: var(--bg);
-  border-radius: 12px;
+/* Ông mặt trời: 12 tia, mỗi tia là 1/12 số giờ được dùng trong ngày */
+.clock { text-align: center; }
+.clock svg { display: block; width: 184px; margin: 0 auto; }
+.ray-o { stroke: var(--ink); stroke-width: 19; stroke-linecap: round; }
+.ray { stroke: var(--orange); stroke-width: 11; stroke-linecap: round; }
+.ray-o.off { stroke: var(--line); }
+.ray.off { stroke: var(--sky); }
+.sun { fill: var(--sun); stroke: var(--ink); stroke-width: 5; }
+.eye { fill: var(--ink); }
+.cheek { fill: var(--peach); }
+.mouth { fill: none; stroke: var(--ink); stroke-width: 5; stroke-linecap: round; }
+
+.number { font: 600 50px/1 var(--display); margin-top: 6px; }
+.unit { font-weight: 600; color: var(--ink-soft); }
+.reason { text-align: center; color: var(--ink-soft); text-wrap: balance; }
+
+.tile {
+  padding: 11px 15px;
+  border: 2px solid var(--ink);
+  border-radius: 18px;
+  box-shadow: 0 3px 0 var(--sky-deep);
 }
+.tile span { font-weight: 600; }
+.tile strong { font-weight: 600; }
+.tile p { overflow-wrap: anywhere; }
+.blue { background: var(--blue-light); }
+.peach { background: var(--peach-light); }
+.line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 10px; }
 
-.facts dt { color: var(--muted); }
-.facts dd { margin: 0; overflow-wrap: anywhere; }
-
-footer {
-  margin-top: 14px;
-  color: var(--muted);
-  font-size: 12px;
-  text-align: left;
+.progress {
+  height: 13px;
+  margin-top: 7px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  border-radius: 99px;
+  background: #fff;
 }
+.progress i { display: block; height: 100%; background: var(--blue-soft); }
 
-footer p { margin: 4px 0; }
+footer { margin-top: 12px; color: var(--muted); font-size: 12.5px; }
+footer b { font-weight: 600; color: var(--ink-soft); }
+.conn { margin-top: 4px; }

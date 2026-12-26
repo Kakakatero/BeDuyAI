@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-  (giữ dòng này: thiếu nó thì pip 24 trên Windows báo UnicodeDecodeError)
 # Windows Service + đọc phiên đăng nhập (win32serviceutil, win32ts)
 pywin32>=306
 # Liệt kê / đóng tiến trình (app_monitor.py)
