@@ -20,6 +20,7 @@ Cách chạy:
   python agent_service.py start | stop | remove
 """
 
+import ctypes
 import hashlib
 import hmac
 import itertools
@@ -98,6 +99,14 @@ def check_new_policy(body, key, current_version):
     if not isinstance(quota, dict) or not all(isinstance(quota.get(k), int) for k in ("weekday", "weekend")):
         raise ValueError("quota_minutes thiếu weekday/weekend")
     return policy
+
+
+def flush_dns_cache():
+    """Xóa bộ nhớ DNS của Windows (giống `ipconfig /flushdns`), để lần mở trang sau phải hỏi lại proxy."""
+    try:
+        ctypes.WinDLL("dnsapi").DnsFlushResolverCache()
+    except (OSError, AttributeError) as e:
+        log.warning("Không xóa được cache DNS của Windows: %s", e)
 
 
 def verify_hmac(data, signature, key):
@@ -395,6 +404,7 @@ class Agent:
         self.policy = policy
         self.cache.set("policy", policy)  # lưu lại để dùng khi mất mạng hoặc khởi động lại
         self.dns.set_rules(*build_rules(policy, self.categories, self.bypass["domains"]))
+        flush_dns_cache()  # quên địa chỉ các trang vừa bị chặn
         log.info("Đã áp dụng policy phiên bản %s", policy["policy_version"])
         self.notify("Bố mẹ vừa cập nhật quy tắc dùng máy.")
 

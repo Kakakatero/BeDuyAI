@@ -49,6 +49,7 @@ from pathlib import Path
 
 log = logging.getLogger("dns_proxy")
 UPSTREAM_TIMEOUT = 3  # số giây chờ DNS thật trả lời
+MAX_TTL = 30  # số giây tối đa Windows và trình duyệt được nhớ câu trả lời, để luật mới có tác dụng nhanh
 
 A, CNAME, AAAA = 1, 5, 28
 QTYPE_NAMES = {1: "A", 2: "NS", 5: "CNAME", 6: "SOA", 12: "PTR", 15: "MX", 16: "TXT",
@@ -113,6 +114,25 @@ def parse_answers(packet, question_end):
         answers.append((rtype, ttl, packet[i + 10:i + 10 + rdlength]))
         i += 10 + rdlength
     return answers
+
+
+def cap_ttl(packet, limit=MAX_TTL):
+    """Hạ TTL trong phần Answer xuống tối đa `limit` giây.
+
+    DNS thật hay cho nhớ 5 phút trở lên. Nếu để nguyên, bố mẹ vừa chặn một trang thì trẻ vẫn vào được
+    tới khi hết hạn, vì máy dùng địa chỉ IP đã nhớ mà không hỏi lại proxy.
+    """
+    try:
+        _, _, i = parse_question(packet)
+        data = bytearray(packet)
+        for _ in range(int.from_bytes(packet[6:8], "big")):
+            i = skip_name(packet, i)
+            _type, _class, ttl, rdlength = struct.unpack(">HHIH", packet[i:i + 10])
+            data[i + 4:i + 8] = struct.pack(">I", min(ttl, limit))
+            i += 10 + rdlength
+        return bytes(data)
+    except (IndexError, struct.error):
+        return packet  # gói lạ -> chuyển nguyên, không làm hỏng thêm
 
 
 def make_record(name_bytes, rtype, ttl, rdata):
@@ -235,7 +255,7 @@ class DnsProxy:
             forcesafesearch.google.com A      216.239.38.120
         b"\\xc0\\x0c" = con trỏ nén tới byte 12, nơi tên miền nằm trong phần Question.
         """
-        records = [make_record(b"\xc0\x0c", CNAME, 300, encode_name(target))]
+        records = [make_record(b"\xc0\x0c", CNAME, MAX_TTL, encode_name(target))]
         if qtype in (A, AAAA):
             reply = self.forward(make_query(packet[:2], target, qtype))
             if reply is None:
@@ -267,7 +287,7 @@ class DnsProxy:
         # Chỉ nhận trả lời đúng từ DNS thật và đúng ID của câu hỏi
         if sender[0] != self.upstream[0] or data[:2] != packet[:2]:
             return None
-        return data
+        return cap_ttl(data)
 
     def drain_queries(self):
         """Lấy hết các truy vấn đang chờ ghi log (agent gọi mỗi giây)."""

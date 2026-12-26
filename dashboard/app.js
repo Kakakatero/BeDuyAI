@@ -457,7 +457,7 @@
       if (!devs.length) return `<div class="policy-status">${icon('monitor')}<span>Chưa kết nối máy nào của con.</span></div>`;
       const synced = devs.filter(d => (d.applied_version ?? -1) >= ver).length;
       const note = synced === devs.length ? (devs.length === 1 ? 'Máy của con đang dùng quy tắc mới nhất.' : 'Tất cả máy của con đang dùng quy tắc mới nhất.')
-        : devs.length === 1 ? 'Máy của con sẽ nhận quy tắc mới khi trực tuyến.' : `${synced}/${devs.length} máy đã nhận quy tắc mới, máy còn lại sẽ nhận khi trực tuyến.`;
+        : devs.length === 1 ? (devs[0].online ? 'Máy của con sẽ nhận quy tắc mới trong vòng 1 phút.' : 'Máy của con đang tắt, sẽ nhận quy tắc mới khi bật lại.') : `${synced}/${devs.length} máy đã nhận quy tắc mới, máy còn lại sẽ nhận trong vòng 1 phút, hoặc khi bật lại.`;
       return `<div class="policy-status">${icon(synced === devs.length ? 'check' : 'clock')}<span>${note}</span></div>`;
     }
     const d = device();
