@@ -3,8 +3,11 @@ import os
 from pathlib import Path
 
 def load_env():
-    f = Path(__file__).parent / ".env"
-    if f.exists():
+    # Tìm .env ở server/ trước, rồi tới thư mục gốc của dự án
+    here = Path(__file__).resolve().parent
+    for f in (here / ".env", here.parent / ".env"):
+        if not f.exists():
+            continue
         for line in f.read_text(encoding="utf-8").splitlines():
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
@@ -23,8 +26,8 @@ from pathlib import Path
 
 app = FastAPI()
 
-### Giao diện Dashboard cha mẹ & góc của con (thư mục dist/)
-DIST_DIR = Path(__file__).parent / "dist"
+### Giao diện Dashboard cha mẹ & góc của con (thư mục dashboard/)
+DIST_DIR = Path(__file__).resolve().parent.parent / "dashboard"
 if (DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=DIST_DIR / "assets"), name="assets")
 
@@ -54,7 +57,7 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 import secrets
 import time
-from fastapi import Request, Response
+from fastapi import Query, Request, Response
 import os
 
 DB_PATH = os.environ.get("BEDUYAI_DB", "beduyai.db")
@@ -65,6 +68,9 @@ def db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+with db() as conn:
+    conn.execute("PRAGMA journal_mode=WAL")  # đọc và ghi cùng lúc không chặn nhau (đề mục 4.2)
 
 with db() as conn:
     conn.execute("""
@@ -128,6 +134,9 @@ with db() as conn:
     for col_sql in [
         "ALTER TABLE policies ADD COLUMN weekend_limit_minutes INTEGER DEFAULT 120",
         "ALTER TABLE policies ADD COLUMN schedule_json TEXT",
+        "ALTER TABLE policies ADD COLUMN blocked_apps TEXT",
+        "ALTER TABLE policies ADD COLUMN blocked_categories TEXT",
+        "ALTER TABLE policies ADD COLUMN safesearch INTEGER DEFAULT 1",
     ]:
         try:
             conn.execute(col_sql)
@@ -154,7 +163,8 @@ def health():
 ### Tạo máy chủ - End
 
 ### Gửi dữ liệu với POST
-from pydantic import BaseModel, Field
+from typing import Literal
+from pydantic import BaseModel, Field, field_validator
 
 class Heartbeat(BaseModel):
     device_id: str
@@ -171,32 +181,63 @@ def heartbeat(hb: Heartbeat, request: Request):
 
 ### Gửi dữ liệu với POST - End
 
+### Chính sách: giờ, lịch, tên miền, ứng dụng, nhóm nội dung
+# Đúng 6 nhóm trong agent/blocked_domains.json của Trí. Mặc định cho trẻ 6-11 tuổi: chặn cả 6.
+CATEGORIES = ("social", "game", "adult", "gambling", "shopping", "streaming")
+
+
+class BlockedApp(BaseModel):
+    name: str = Field(min_length=1, max_length=120)                             # vd "game.exe"
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")      # nhận ra cả khi đổi tên
+    label: str | None = Field(default=None, max_length=80)                      # tên hiện cho trẻ
+
+
 class PolicyIn(BaseModel):
+    """Trường nào không gửi (None) thì giữ nguyên giá trị đang có."""
     daily_limit_minutes: int = Field(ge=0, le=1440)
     blocked_domains: list[str]
     weekend_limit_minutes: int | None = Field(default=None, ge=0, le=1440)
     schedule: list[list[bool]] | None = None
+    blocked_apps: list[BlockedApp] | None = Field(default=None, max_length=200)
+    blocked_categories: list[Literal["social", "game", "adult", "gambling", "shopping", "streaming"]] | None = None
+    safesearch: bool | None = None
+
+    @field_validator("schedule")
+    @classmethod
+    def schedule_7x48(cls, v):
+        if v is not None and (len(v) != 7 or any(len(day) != 48 for day in v)):
+            raise ValueError("Lịch tuần phải có đúng 7 ngày, mỗi ngày 48 ô 30 phút")
+        return v
 
 
 def load_policy(conn, owner_id):
-    row = conn.execute(
-        "SELECT * FROM policies WHERE owner_id = ?", (owner_id,)
-    ).fetchone()
-    if row is None:
-        return {
-            "policy_version": 0,
-            "daily_limit_minutes": 120,
-            "weekend_limit_minutes": 120,
-            "blocked_domains": [],
-            "schedule": None,
-        }
-    return {
-        "policy_version": row["version"],
-        "daily_limit_minutes": row["daily_limit_minutes"],
-        "weekend_limit_minutes": row["weekend_limit_minutes"] if row["weekend_limit_minutes"] is not None else 120,
-        "blocked_domains": json.loads(row["blocked_domains"]),
-        "schedule": json.loads(row["schedule_json"]) if row["schedule_json"] else None,
+    row = conn.execute("SELECT * FROM policies WHERE owner_id = ?", (owner_id,)).fetchone()
+    p = {
+        "policy_version": 0,
+        "daily_limit_minutes": 120,
+        "weekend_limit_minutes": 120,
+        "blocked_domains": [],
+        "schedule": None,
+        "blocked_apps": [],
+        "blocked_categories": list(CATEGORIES),
+        "safesearch": True,
     }
+    if row is None:
+        return p
+    p["policy_version"] = row["version"]
+    p["daily_limit_minutes"] = row["daily_limit_minutes"]
+    p["blocked_domains"] = json.loads(row["blocked_domains"])
+    if row["weekend_limit_minutes"] is not None:
+        p["weekend_limit_minutes"] = row["weekend_limit_minutes"]
+    if row["schedule_json"]:
+        p["schedule"] = json.loads(row["schedule_json"])
+    if row["blocked_apps"]:
+        p["blocked_apps"] = json.loads(row["blocked_apps"])
+    if row["blocked_categories"]:
+        p["blocked_categories"] = json.loads(row["blocked_categories"])
+    if row["safesearch"] is not None:
+        p["safesearch"] = bool(row["safesearch"])
+    return p
 
 
 @app.get("/policy")
@@ -211,23 +252,31 @@ def put_policy(p: PolicyIn, request: Request):
     user = current_user(request)
     with db() as conn:
         current = load_policy(conn, user["id"])
-        weekend = p.weekend_limit_minutes if p.weekend_limit_minutes is not None else current["weekend_limit_minutes"]
-        sched = p.schedule if p.schedule is not None else current["schedule"]
-        sched_str = json.dumps(sched) if sched is not None else None
+        merged = {**current, **p.model_dump(exclude_none=True)}  # trường không gửi thì giữ giá trị cũ
         conn.execute(
-            "INSERT INTO policies (owner_id, version, daily_limit_minutes, blocked_domains, weekend_limit_minutes, schedule_json) "
-            "VALUES (?, 1, ?, ?, ?, ?) "
+            "INSERT INTO policies (owner_id, version, daily_limit_minutes, blocked_domains, "
+            "weekend_limit_minutes, schedule_json, blocked_apps, blocked_categories, safesearch) "
+            "VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(owner_id) DO UPDATE SET "
             "version = version + 1, "
             "daily_limit_minutes = excluded.daily_limit_minutes, "
             "blocked_domains = excluded.blocked_domains, "
             "weekend_limit_minutes = excluded.weekend_limit_minutes, "
-            "schedule_json = excluded.schedule_json",
-            (user["id"], p.daily_limit_minutes, json.dumps(p.blocked_domains), weekend, sched_str),
+            "schedule_json = excluded.schedule_json, "
+            "blocked_apps = excluded.blocked_apps, "
+            "blocked_categories = excluded.blocked_categories, "
+            "safesearch = excluded.safesearch",
+            (user["id"], merged["daily_limit_minutes"], json.dumps(merged["blocked_domains"]),
+             merged["weekend_limit_minutes"],
+             json.dumps(merged["schedule"]) if merged["schedule"] is not None else None,
+             json.dumps(merged["blocked_apps"], ensure_ascii=False),
+             json.dumps(merged["blocked_categories"]), int(merged["safesearch"])),
         )
         new = load_policy(conn, user["id"])
         audit(conn, user["id"], "policy_updated",
-              f"limit={p.daily_limit_minutes}, weekend={weekend}, blocked={len(p.blocked_domains)}",
+              f"limit={new['daily_limit_minutes']}, weekend={new['weekend_limit_minutes']}, "
+              f"domains={len(new['blocked_domains'])}, apps={len(new['blocked_apps'])}, "
+              f"categories={len(new['blocked_categories'])}",
               ip=client_ip(request),
               old_value=json.dumps(current, ensure_ascii=False),
               new_value=json.dumps(new, ensure_ascii=False))
@@ -274,14 +323,15 @@ def receive_event(ev: Event, request: Request):
     return {"stored": cur.rowcount == 1, "duplicate": cur.rowcount == 0}
 
 @app.get("/events")
-def list_events(request: Request):
+def list_events(request: Request, limit: int = Query(20, ge=1, le=200), offset: int = Query(0, ge=0)):
+    """Sự kiện mới nhất trước, có phân trang (limit tối đa 200)."""
     user = current_user(request)
     with db() as conn:
         rows = conn.execute(
             "SELECT * FROM events WHERE device_id IN "
             "(SELECT device_id FROM devices WHERE owner_id = ?) "
-            "ORDER BY id DESC LIMIT 20",
-            (user["id"],),
+            "ORDER BY id DESC LIMIT ? OFFSET ?",
+            (user["id"], limit, offset),
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -390,7 +440,7 @@ def current_user(request: Request):
     """Chỉ bố mẹ. Mọi đường của bố mẹ đi qua hàm này, nên tài khoản trẻ bị chặn ở mọi chỗ."""
     row = session_user(request)
     if row["role"] != "parent":
-        raise HTTPException(status_code=403, detail="Tài khoản của trẻ chỉ được xem, không được thay đổi")
+        raise HTTPException(status_code=403, detail="Chỉ dành cho tài khoản phụ huynh")
     return row
 
 
@@ -399,6 +449,14 @@ def child_user(request: Request):
     row = session_user(request)
     if row["role"] != "child":
         raise HTTPException(status_code=403, detail="Chỉ dành cho tài khoản của trẻ")
+    return row
+
+
+def admin_user(request: Request):
+    """Chỉ quản trị máy chủ. Tạo bằng lệnh: python server/tao_admin.py <email>."""
+    row = session_user(request)
+    if row["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Chỉ dành cho quản trị máy chủ")
     return row
 
 
@@ -441,8 +499,9 @@ def list_devices(request: Request):
     now = time.time()
     with db() as conn:
         rows = conn.execute(
-            "SELECT device_id, last_seen, applied_version FROM devices "
-            "WHERE owner_id = ? ORDER BY device_id",
+            "SELECT d.device_id, d.last_seen, d.applied_version, d.child_id, u.email AS child_email "
+            "FROM devices d LEFT JOIN users u ON u.id = d.child_id "
+            "WHERE d.owner_id = ? ORDER BY d.device_id",
             (user["id"],),
         ).fetchall()
     return [
@@ -451,6 +510,8 @@ def list_devices(request: Request):
             "last_seen": r["last_seen"],
             "applied_version": r["applied_version"],
             "online": bool(r["last_seen"] and (now - r["last_seen"] <= 90)),
+            "child_id": r["child_id"],
+            "child_email": r["child_email"],
         }
         for r in rows
     ]
@@ -473,6 +534,7 @@ def forget_device(conn, device_id):
     conn.execute("DELETE FROM events WHERE device_id = ?", (device_id,))
     conn.execute("DELETE FROM device_tokens WHERE device_id = ?", (device_id,))
     conn.execute("DELETE FROM commands WHERE device_id = ?", (device_id,))
+    conn.execute("DELETE FROM usage_daily WHERE device_id = ?", (device_id,))
 
 
 @app.delete("/devices/{device_id}")
@@ -507,6 +569,11 @@ async def clear_events(request: Request):
             "(SELECT device_id FROM devices WHERE owner_id = ?)",
             (user["id"],),
         ).rowcount
+        conn.execute(
+            "DELETE FROM usage_daily WHERE device_id IN "
+            "(SELECT device_id FROM devices WHERE owner_id = ?)",
+            (user["id"],),
+        )
         wipe_rows = [create_command(conn, user["id"], d, "wipe_data") for d in devices]
         audit(conn, user["id"], "events_deleted",
               f"deleted={deleted}, devices={len(devices)}", ip=client_ip(request))
@@ -590,12 +657,58 @@ def client_ip(request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+### Mã hóa trường nhạy cảm bằng AES-GCM (đề F5)
+import base64
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+ENC_PREFIX = "enc1:"  # đánh dấu giá trị đã mã hóa; dữ liệu cũ (chữ thường) vẫn đọc được
+
+
+def data_key():
+    """Khóa 256 bit từ biến môi trường BEDUYAI_DATA_KEY (64 ký tự hex). Không ghi khóa vào code."""
+    raw = os.environ.get("BEDUYAI_DATA_KEY", "")
+    return bytes.fromhex(raw) if raw else None
+
+
+if data_key() is None:
+    print("CẢNH BÁO: chưa có BEDUYAI_DATA_KEY, IP và giá trị cũ/mới trong nhật ký sẽ KHÔNG được mã hóa. "
+          "Chạy: python server/tao_khoa.py")
+
+
+def encrypt_field(value, field):
+    """AES-256-GCM: nonce ngẫu nhiên 12 byte cho mỗi giá trị; tên trường là dữ liệu xác thực kèm theo,
+    nên chép giá trị mã hóa từ cột này sang cột khác thì giải mã sẽ báo lỗi."""
+    key = data_key()
+    if value is None or key is None:
+        return value
+    nonce = secrets.token_bytes(12)
+    cipher = AESGCM(key).encrypt(nonce, str(value).encode("utf-8"), field.encode())
+    return ENC_PREFIX + base64.b64encode(nonce + cipher).decode()
+
+
+def decrypt_field(value, field):
+    if not isinstance(value, str) or not value.startswith(ENC_PREFIX):
+        return value
+    key = data_key()
+    if key is None:
+        return "(đã mã hóa, thiếu khóa)"
+    raw = base64.b64decode(value[len(ENC_PREFIX):])
+    try:
+        return AESGCM(key).decrypt(raw[:12], raw[12:], field.encode()).decode("utf-8")
+    except InvalidTag:
+        return "(dữ liệu bị sửa hoặc sai khóa)"
+
+### Mã hóa trường nhạy cảm - End
+
+
 def audit(conn, user_id, action, detail="", ip=None, old_value=None, new_value=None):
     conn.execute(
         "INSERT INTO audit_log (ts, user_id, action, detail, ip, old_value, new_value) "
         "VALUES (?, ?, ?, ?, ?, ?, ?)",
         (time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), user_id, action, detail,
-         ip, old_value, new_value),
+         encrypt_field(ip, "ip"), encrypt_field(old_value, "old_value"),
+         encrypt_field(new_value, "new_value")),
     )
 
 
@@ -641,15 +754,16 @@ def record_login_failure(conn, email, ip) -> bool:
 
 
 @app.get("/audit")
-def list_audit(request: Request):
+def list_audit(request: Request, limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)):
     user = current_user(request)
     with db() as conn:
         rows = conn.execute(
             "SELECT ts, action, detail, ip, old_value, new_value FROM audit_log "
-            "WHERE user_id = ? ORDER BY id DESC LIMIT 50",
-            (user["id"],),
+            "WHERE user_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+            (user["id"], limit, offset),
         ).fetchall()
-    return [dict(r) for r in rows]
+    secret = ("ip", "old_value", "new_value")
+    return [{k: decrypt_field(r[k], k) if k in secret else r[k] for k in r.keys()} for r in rows]
 
 ### Chính sách gửi cho agent, có chữ ký HMAC
 import hmac
@@ -674,28 +788,14 @@ def to_agent_policy(p: dict) -> dict:
             "weekend": p["weekend_limit_minutes"],
         },
         "schedule": ["".join("1" if slot else "0" for slot in day) for day in sched] if sched else None,
-        "blocked_categories": ["social", "game", "adult", "gambling", "shopping", "streaming"],
+        "blocked_categories": p["blocked_categories"],
         "extra_blocked_domains": p["blocked_domains"],
         "allowed_domains": [],
-        "safesearch": True,
-        "blocked_apps": [],
+        "safesearch": p["safesearch"],
+        "blocked_apps": p["blocked_apps"],
         "allowed_apps": [],
     }
 
-# @app.get("/agent/policy")
-# def agent_policy(request: Request, device_id: str, applied_version: int = 0):
-#     user = current_user(request)  # TẠM THỜI: sẽ đổi sang token thiết bị ở Bước 29
-#     with db() as conn:
-#         dev = conn.execute(
-#             "SELECT owner_id FROM devices WHERE device_id = ?", (device_id,)
-#         ).fetchone()
-#         if dev is None or dev["owner_id"] != user["id"]:
-#             raise HTTPException(status_code=403, detail="Thiết bị không thuộc về bạn")
-#         p = load_policy(conn, user["id"])
-#     policy = to_agent_policy(p)
-#     return {"policy": policy, "signature": sign(policy)}
-
-### Bản chính thức (thay cho TẠM THỜI ở trên)
 def device_auth(request: Request):
     """Đọc 'Authorization: Bearer <access token>', trả về (device_id, owner_id)."""
     scheme, _, token = request.headers.get("authorization", "").partition(" ")
@@ -716,13 +816,39 @@ def device_auth(request: Request):
             raise HTTPException(status_code=401, detail="Thiết bị đã bị gỡ")
     return row["device_id"], dev["owner_id"]
 
+### Số giây đã dùng mỗi ngày (bộ đếm quota của agent), gửi kèm nhịp tim (đề mục 4.3)
+with db() as conn:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS usage_daily (
+            device_id TEXT NOT NULL,
+            day TEXT NOT NULL,
+            used_sec INTEGER NOT NULL,
+            PRIMARY KEY (device_id, day)
+        )
+    """)
+
+
+def record_usage(conn, device_id, day, used_sec):
+    """Chỉ nhận số lớn hơn: bộ đếm trong một ngày không bao giờ giảm."""
+    conn.execute(
+        "INSERT INTO usage_daily (device_id, day, used_sec) VALUES (?, ?, ?) "
+        "ON CONFLICT(device_id, day) DO UPDATE SET used_sec = MAX(used_sec, excluded.used_sec)",
+        (device_id, day, used_sec),
+    )
+
+
 @app.get("/agent/policy")
-def agent_policy(request: Request, device_id: str, applied_version: int = 0):
+def agent_policy(request: Request, device_id: str, applied_version: int = 0,
+                 used_sec: int | None = Query(None, ge=0, le=86400),
+                 usage_day: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
+    """Nhịp tim + lấy chính sách. used_sec, usage_day là tùy chọn: agent bản cũ không gửi vẫn chạy."""
     token_device, owner_id = device_auth(request)
     if device_id != token_device:
         raise HTTPException(status_code=403, detail="Token không thuộc thiết bị này")
     with db() as conn:
         touch_device(conn, token_device, applied_version)
+        if used_sec is not None and usage_day is not None:
+            record_usage(conn, token_device, usage_day, used_sec)
         p = load_policy(conn, owner_id)
     policy = to_agent_policy(p)
     return {"policy": policy, "signature": sign(policy)}
@@ -764,7 +890,23 @@ class EnrollIn(BaseModel):
     device_id: str = Field(min_length=1, max_length=64)
 
 @app.post("/enroll")
-def enroll(e: EnrollIn):
+def enroll(e: EnrollIn, request: Request):
+    # Chống đoán mã: một IP gửi sai quá 20 lần trong 15 phút thì bị chặn.
+    # Đếm riêng với đăng nhập (thêm tiền tố) để đoán mã không khóa luôn việc đăng nhập.
+    bucket = "enroll:" + client_ip(request)
+    with db() as conn:
+        if ip_blocked(conn, bucket):
+            raise HTTPException(status_code=429, detail="Nhập sai mã ghép đôi quá nhiều lần, đợi 15 phút")
+    try:
+        return enroll_device(e)
+    except HTTPException as err:
+        if err.status_code == 400:
+            with db() as conn:  # giao dịch riêng: lần sai vẫn được lưu dù ghép đôi bị hủy
+                conn.execute("INSERT INTO login_attempts (ip, ts) VALUES (?, ?)", (bucket, time.time()))
+        raise
+
+
+def enroll_device(e: EnrollIn):
     code_hash = hash_code(e.code.strip().upper())
     with db() as conn:
         # Một câu lệnh duy nhất vừa kiểm tra vừa đánh dấu "đã dùng",
@@ -884,6 +1026,10 @@ def agent_events(batch: EventBatch, request: Request):
             "WHERE device_id = ? AND type = 'wipe_data' AND status != 'applied'",
             (token_device,),
         ).fetchone()["t"]
+        # Máy đã gắn với bé nào thì server tự ghi child_id, không tin giá trị máy trẻ gửi lên
+        child_id = conn.execute(
+            "SELECT child_id FROM devices WHERE device_id = ?", (token_device,)
+        ).fetchone()["child_id"]
         for e in batch.events:
             if wipe_at is not None:
                 t = ts_epoch(e.ts)
@@ -895,7 +1041,7 @@ def agent_events(batch: EventBatch, request: Request):
                 "INSERT OR IGNORE INTO events "
                 "(event_hash, ts, device_id, child_id, type, subject, duration_sec, policy_id) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (key, e.ts, e.device_id, e.child_id, e.type,
+                (key, e.ts, e.device_id, str(child_id) if child_id is not None else e.child_id, e.type,
                  e.subject, e.duration_sec, e.policy_id),
             )
             stored += cur.rowcount
@@ -909,6 +1055,13 @@ with db() as conn:
         conn.execute("ALTER TABLE devices ADD COLUMN applied_version INTEGER")
     except sqlite3.OperationalError:
         pass  # cột đã có từ trước
+
+with db() as conn:
+    try:
+        conn.execute("ALTER TABLE devices ADD COLUMN child_id INTEGER")  # máy này của bé nào
+    except sqlite3.OperationalError:
+        pass
+
 
 def touch_device(conn, device_id, applied_version=None):
     if applied_version is None:
@@ -935,8 +1088,6 @@ with db() as conn:
             updated_at REAL NOT NULL
         )
     """)
-
-COMMAND_TYPES = {"lock_now", "add_time"}
 
 
 def command_payload(row) -> dict:
@@ -1136,6 +1287,7 @@ async def send_device_command(device_id: str, c: CommandIn, request: Request):
 ### Hạn lưu trữ 90 ngày
 
 import asyncio
+from contextlib import asynccontextmanager
 
 RETENTION_DAYS = 90
 PURGE_EVERY_SEC = 6 * 3600
@@ -1154,6 +1306,7 @@ def purge_old_data(conn, now=None):
         # ts dạng ISO 'YYYY-MM-DD...': so 10 ký tự đầu (ngày) là đủ
         "events": run("DELETE FROM events WHERE substr(ts, 1, 10) < ?", (cutoff_day,)),
         "audit_log": run("DELETE FROM audit_log WHERE substr(ts, 1, 10) < ?", (cutoff_day,)),
+        "usage_daily": run("DELETE FROM usage_daily WHERE day < ?", (cutoff_day,)),
         "commands": run("DELETE FROM commands WHERE updated_at < ?", (cutoff,)),
         "sessions": run("DELETE FROM sessions WHERE expires_at < ?", (now,)),
         "pairing_codes": run("DELETE FROM pairing_codes WHERE expires_at < ?", (now,)),
@@ -1174,9 +1327,14 @@ async def purge_loop():
         await asyncio.sleep(PURGE_EVERY_SEC)
 
 
-@app.on_event("startup")
-async def start_purge_loop():
-    asyncio.create_task(purge_loop())  # chạy ngay khi bật server, rồi mỗi 6 tiếng
+@asynccontextmanager
+async def lifespan(app):
+    task = asyncio.create_task(purge_loop())  # chạy ngay khi bật server, rồi mỗi 6 tiếng
+    yield
+    task.cancel()
+
+
+app.router.lifespan_context = lifespan
 
 ### Hạn lưu trữ 90 ngày - End
 
@@ -1185,7 +1343,6 @@ async def start_purge_loop():
 import csv
 import io
 from datetime import datetime, timedelta, timezone as dt_timezone
-from fastapi import Query
 
 REPORT_TZ = dt_timezone(timedelta(hours=7))  # giờ Việt Nam
 TZ_SHIFT = "+7 hours"                         # cùng độ lệch, viết theo kiểu SQLite
@@ -1213,6 +1370,24 @@ def minutes(sec):
     return round((sec or 0) / 60, 1)
 
 
+def minutes_per_day(conn, scope, args, day_list):
+    """Số giây dùng máy mỗi ngày, lấy từ bộ đếm quota của agent (usage_daily).
+
+    Agent bản cũ chưa gửi used_sec thì tạm cộng duration_sec của app_stop; số này chỉ gần đúng vì
+    nhiều ứng dụng mở cùng lúc bị cộng chồng. Trường usage_source cho biết đang dùng nguồn nào.
+    """
+    rows = conn.execute(
+        f"SELECT day, SUM(used_sec) AS sec FROM usage_daily WHERE {scope} AND day >= ? GROUP BY day",
+        (*args, day_list[0])).fetchall()
+    if rows:
+        return {r["day"]: r["sec"] for r in rows}, "used_sec"
+    rows = conn.execute(
+        f"SELECT date(ts, '{TZ_SHIFT}') AS day, SUM(duration_sec) AS sec FROM events "
+        f"WHERE {scope} AND date(ts, '{TZ_SHIFT}') >= ? AND type = 'app_stop' GROUP BY day",
+        (*args, day_list[0])).fetchall()
+    return {r["day"]: r["sec"] for r in rows}, "app_stop"
+
+
 @app.get("/reports/summary")
 def report_summary(request: Request, days: int = Query(7, ge=1, le=90),
                    device_id: str | None = None):
@@ -1223,16 +1398,7 @@ def report_summary(request: Request, days: int = Query(7, ge=1, le=90),
         where = f"{scope} AND date(ts, '{TZ_SHIFT}') >= ?"
         a = (*args, day_list[0])
 
-        per_day = {
-            r["day"]: r["sec"]
-            for r in conn.execute(
-                f"SELECT date(ts, '{TZ_SHIFT}') AS day, SUM(duration_sec) AS sec "
-                f"FROM events WHERE {where} AND type = 'app_stop' GROUP BY day", a)
-        }
-        per_week = conn.execute(
-            f"SELECT strftime('%Y-W%W', ts, '{TZ_SHIFT}') AS week, SUM(duration_sec) AS sec "
-            f"FROM events WHERE {where} AND type = 'app_stop' GROUP BY week ORDER BY week", a
-        ).fetchall()
+        per_day, source = minutes_per_day(conn, scope, args, day_list)
         top_apps = conn.execute(
             f"SELECT subject, SUM(duration_sec) AS sec FROM events "
             f"WHERE {where} AND type = 'app_stop' "
@@ -1254,9 +1420,14 @@ def report_summary(request: Request, days: int = Query(7, ge=1, le=90),
             f"WHERE {where} AND type = 'unlock_request' ORDER BY ts DESC LIMIT 50", a
         ).fetchall()
 
+    weeks = {}
+    for d in day_list:
+        week = datetime.fromisoformat(d).strftime("%Y-W%W")
+        weeks[week] = weeks.get(week, 0) + per_day.get(d, 0)
     return {
+        "usage_source": source,
         "days": [{"date": d, "minutes": minutes(per_day.get(d))} for d in day_list],
-        "weeks": [{"week": r["week"], "minutes": minutes(r["sec"])} for r in per_week],
+        "weeks": [{"week": w, "minutes": minutes(sec)} for w, sec in weeks.items()],
         "top_apps": [{"subject": r["subject"], "minutes": minutes(r["sec"])} for r in top_apps],
         "top_domains": [{"subject": r["subject"], "count": r["n"]} for r in top_domains],
         "blocked": {
@@ -1382,8 +1553,43 @@ def delete_child_account(child_id: int, request: Request):
             raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản của trẻ")
         conn.execute("DELETE FROM sessions WHERE user_id = ?", (child_id,))
         conn.execute("DELETE FROM users WHERE id = ?", (child_id,))
+        conn.execute("UPDATE devices SET child_id = NULL WHERE child_id = ?", (child_id,))
         audit(conn, parent["id"], "child_account_removed", row["email"], ip=client_ip(request))
     return {"deleted": child_id}
+
+
+class DeviceChildIn(BaseModel):
+    child_id: int | None  # id trong /child-accounts; null = máy dùng chung
+
+
+@app.put("/devices/{device_id}/child")
+def set_device_child(device_id: str, d: DeviceChildIn, request: Request):
+    """Gắn máy với một bé. Nhờ vậy dữ liệu theo đúng mô hình 1 phụ huynh : n trẻ : m thiết bị."""
+    parent = current_user(request)
+    with db() as conn:
+        email = "dùng chung"
+        if d.child_id is not None:
+            child = conn.execute(
+                "SELECT email FROM users WHERE id = ? AND role = 'child' AND parent_id = ?",
+                (d.child_id, parent["id"]),
+            ).fetchone()
+            if child is None:
+                raise HTTPException(status_code=404, detail="Không tìm thấy tài khoản của trẻ")
+            email = child["email"]
+        cur = conn.execute(
+            "UPDATE devices SET child_id = ? WHERE device_id = ? AND owner_id = ?",
+            (d.child_id, device_id, parent["id"]),
+        )
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
+        audit(conn, parent["id"], "device_child_set", f"{device_id} -> {email}", ip=client_ip(request))
+    return {"device_id": device_id, "child_id": d.child_id}
+
+
+def child_scope(child):
+    """Trẻ chỉ thấy máy gắn với mình và máy dùng chung (chưa gắn với bé nào), không thấy máy của anh chị em."""
+    return ("device_id IN (SELECT device_id FROM devices WHERE owner_id = ? "
+            "AND (child_id = ? OR child_id IS NULL))", (child["parent_id"], child["id"]))
 
 
 # Việc riêng của bố mẹ (đăng nhập, đăng ký) không hiện cho trẻ
@@ -1397,7 +1603,7 @@ def child_today(request: Request):
     parent_id = child["parent_id"]
     today = report_days(1)[0]
     with db() as conn:
-        scope, args = report_scope(conn, parent_id, None)
+        scope, args = child_scope(child)
         where = f"{scope} AND date(ts, '{TZ_SHIFT}') = ?"
         a = (*args, today)
         apps = conn.execute(
@@ -1413,13 +1619,19 @@ def child_today(request: Request):
         requests_ = conn.execute(
             f"SELECT ts, type, subject FROM events WHERE {where} "
             f"AND type IN ('unlock_request', 'override_granted') ORDER BY ts DESC LIMIT 10", a).fetchall()
+        used = conn.execute(
+            f"SELECT SUM(used_sec) AS sec FROM usage_daily WHERE {scope} AND day = ?", a).fetchone()["sec"]
+        bonus = conn.execute(  # giờ bố mẹ cộng thêm hôm nay
+            f"SELECT SUM(duration_sec) AS sec FROM events WHERE {where} "
+            f"AND type = 'override_granted'", a).fetchone()["sec"] or 0
         policy = load_policy(conn, parent_id)
     weekend = datetime.now(REPORT_TZ).weekday() >= 5
-    limit = (policy.get("weekend_limit_minutes") if weekend else None) or policy["daily_limit_minutes"]
+    limit = policy["weekend_limit_minutes"] if weekend else policy["daily_limit_minutes"]
     return {
         "date": today,
-        "limit_minutes": limit,
-        "used_minutes": None,  # chờ agent gửi used_sec (đang chốt với Trí)
+        "limit_minutes": limit + bonus // 60,
+        "bonus_minutes": bonus // 60,
+        "used_minutes": None if used is None else minutes(used),  # None: agent chưa gửi used_sec
         "apps": [{"name": r["subject"], "subject": r["subject"],
                   "minutes": minutes(r["sec"]), "count": r["n"]} for r in apps],
         "blocked_count": blocked_count,
@@ -1434,10 +1646,33 @@ def child_audit(request: Request):
     child = child_user(request)
     with db() as conn:
         rows = conn.execute(
-            "SELECT ts, action, detail FROM audit_log WHERE user_id = ? "
+            "SELECT ts, action, detail, old_value, new_value FROM audit_log WHERE user_id = ? "
             "AND action NOT IN (?, ?, ?, ?) ORDER BY id DESC LIMIT 50",
             (child["parent_id"], *CHILD_HIDDEN_ACTIONS),
         ).fetchall()
-    return [dict(r) for r in rows]
+    return [{**dict(r), "old_value": decrypt_field(r["old_value"], "old_value"),
+             "new_value": decrypt_field(r["new_value"], "new_value")} for r in rows]
 
 ### Tài khoản của trẻ - End
+
+### Quản trị máy chủ (admin): chỉ xem số tổng, KHÔNG xem được dữ liệu của gia đình nào
+
+@app.get("/admin/overview")
+def admin_overview(request: Request):
+    admin_user(request)
+    now = time.time()
+    with db() as conn:
+        def count(sql, *args):
+            return conn.execute(sql, args).fetchone()[0]
+        return {
+            "parents": count("SELECT COUNT(*) FROM users WHERE role = 'parent'"),
+            "children": count("SELECT COUNT(*) FROM users WHERE role = 'child'"),
+            "devices": count("SELECT COUNT(*) FROM devices"),
+            "devices_online": count("SELECT COUNT(*) FROM devices WHERE last_seen > ?", now - 90),
+            "events": count("SELECT COUNT(*) FROM events"),
+            "commands_waiting": count("SELECT COUNT(*) FROM commands WHERE status IN ('pending', 'sent')"),
+            "accounts_locked": count("SELECT COUNT(*) FROM login_failures WHERE locked_until > ?", now),
+            "retention_days": RETENTION_DAYS,
+        }
+
+### Quản trị máy chủ - End

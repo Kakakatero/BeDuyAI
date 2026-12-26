@@ -7,17 +7,17 @@
 ![Python](https://img.shields.io/badge/Python-3.11-4d587d?style=flat-square)
 ![FastAPI](https://img.shields.io/badge/FastAPI-server-4d587d?style=flat-square)
 ![SQLite](https://img.shields.io/badge/SQLite-database-4d587d?style=flat-square)
-![Tests](https://img.shields.io/badge/pytest-80%20passed-2e9d6a?style=flat-square)
+![Tests](https://img.shields.io/badge/pytest-101%20passed-2e9d6a?style=flat-square)
 
 </div>
 
 Đồ án môn Mạng máy tính của nhóm Trình, Duy, Trí. Công cụ đồng hành, không phải phần mềm theo dõi lén: trẻ luôn thấy biểu tượng của chương trình và được xem cha mẹ đã thay đổi gì.
 
-Nhánh `main` chứa **máy chủ** (FastAPI + SQLite) và **giao diện web**. Agent chạy trên máy Windows của trẻ nằm ở nhánh [`agent`](https://github.com/Katero135/beduyai/tree/agent), hướng dẫn riêng trong `agent/README.md`.
+Hướng dẫn riêng cho phần chạy trên máy Windows của trẻ: [agent/README.md](agent/README.md).
 
 ## Tài khoản demo
 
-Tạo bằng `python scripts/seed_demo.py` (xem mục Cài đặt, bước 5).
+Tạo bằng `python server/seed_demo.py` (xem mục Cài đặt, bước 5).
 
 | Vai trò | Email | Mật khẩu | Thấy gì |
 |---|---|---|---|
@@ -60,7 +60,7 @@ Chi tiết giao thức cho người viết agent: [docs/GIAO-TIEP-AGENT.md](docs
 | Phân quyền | Kiểm chủ sở hữu ngay trong câu truy vấn (chống IDOR): máy của nhà khác trả `404` |
 | Ghép đôi | Mã 8 ký tự, 10 phút, dùng một lần, lưu dạng băm; tiêu thụ mã trong một giao dịch |
 | Token thiết bị | Access 15 phút, refresh 30 ngày xoay vòng; gỡ máy là thu hồi token và cắt WebSocket |
-| Chính sách | Giờ ngày thường/cuối tuần, lịch 7×48, chặn tên miền; có phiên bản và chữ ký HMAC |
+| Chính sách | Giờ ngày thường/cuối tuần, lịch 7×48, chặn tên miền, ứng dụng (tên + SHA-256), 6 nhóm nội dung, SafeSearch; có phiên bản và chữ ký HMAC |
 | Lệnh khẩn | WebSocket `/ws/agent`: `lock_now`, `add_time`, `wipe_data`, có chữ ký; máy mất mạng thì lệnh nằm chờ, nối lại gửi bù |
 | Sự kiện | Đúng 7 trường theo đề; gửi theo lô tối đa 100, chống trùng bằng `event_id` |
 | Báo cáo | Theo ngày/tuần (giờ Việt Nam), top 10 ứng dụng và tên miền, số lần chặn, yêu cầu của trẻ; xuất CSV có chặn chèn công thức |
@@ -75,7 +75,7 @@ Cần Python 3.11 và Git.
 **1. Lấy mã nguồn**
 
 ```bash
-git clone https://github.com/Katero135/beduyai.git
+git clone https://github.com/Kakakatero/beduyai.git
 cd beduyai
 ```
 
@@ -84,17 +84,16 @@ cd beduyai
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate          # Windows PowerShell: .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+pip install -r server/requirements.txt
 ```
 
-**3. Khóa ký chính sách**
+**3. Tạo khóa bí mật**
 
 ```bash
-cp .env.example .env               # Windows: copy .env.example .env
-python3 -c "import secrets; print(secrets.token_hex(32))"
+python server/tao_khoa.py
 ```
 
-Mở `.env`, dán chuỗi vừa in vào sau `BEDUYAI_POLICY_KEY=`. Agent phải đặt **cùng giá trị** trong biến môi trường `BEDUYAI_POLICY_KEY`. File `.env` nằm trong `.gitignore`, không bao giờ đưa lên Git.
+Lệnh này tạo file `.env` với hai khóa: `BEDUYAI_POLICY_KEY` (ký luật và lệnh) và `BEDUYAI_DATA_KEY` (mã hóa nhật ký). Khóa đã có thì giữ nguyên, và khóa không bao giờ in ra màn hình. Agent phải đặt **cùng giá trị** `BEDUYAI_POLICY_KEY` trong biến môi trường; `BEDUYAI_DATA_KEY` chỉ máy chủ cần. File `.env` nằm trong `.gitignore`, không bao giờ đưa lên Git.
 
 **4. Kiểm thử**
 
@@ -102,18 +101,18 @@ Mở `.env`, dán chuỗi vừa in vào sau `BEDUYAI_POLICY_KEY=`. Agent phải 
 pytest -q
 ```
 
-Phải ra `80 passed`. Kiểm thử dùng cơ sở dữ liệu tạm và khóa thử riêng, không đụng `beduyai.db` hay `.env`.
+Phải ra `101 passed` (96 kiểm thử máy chủ, 5 kịch bản tích hợp chạy máy chủ thật). Kiểm thử dùng cơ sở dữ liệu tạm và khóa thử riêng, không đụng `beduyai.db` hay `.env`.
 
 **5. Tạo tài khoản demo**
 
 ```bash
-python scripts/seed_demo.py
+python server/seed_demo.py
 ```
 
 **6. Chạy máy chủ**
 
 ```bash
-uvicorn main:app --port 8000
+uvicorn main:app --app-dir server --port 8000
 ```
 
 Mở <http://127.0.0.1:8000>, đăng nhập bằng tài khoản demo. Trang thử API ở <http://127.0.0.1:8000/docs>.
@@ -151,7 +150,7 @@ bash scripts/lam_lai_chung_chi.sh 192.168.1.10
 Chạy máy chủ cho máy khác trong mạng gọi vào:
 
 ```bash
-BEDUYAI_COOKIE_SECURE=1 uvicorn main:app --host 0.0.0.0 --port 8443 \
+BEDUYAI_COOKIE_SECURE=1 uvicorn main:app --app-dir server --host 0.0.0.0 --port 8443 \
   --ssl-keyfile certs/server.key --ssl-certfile certs/server.crt
 ```
 
@@ -193,6 +192,7 @@ curl -b cookies.txt "http://127.0.0.1:8000/reports/summary?days=7"
 | GET, PUT | `/policy` | Xem và sửa chính sách |
 | POST | `/pairing-codes` | Tạo mã ghép đôi |
 | GET | `/devices` | Thiết bị, trạng thái trực tuyến, phiên bản luật đang áp |
+| PUT | `/devices/{device_id}/child` | Gắn máy với một bé, hoặc để dùng chung |
 | DELETE | `/devices/{device_id}` | Gỡ thiết bị: xóa sự kiện, thu hồi token, cắt WebSocket |
 | POST | `/devices/{device_id}/commands` | Lệnh khẩn `lock_now` hoặc `add_time` (1–240 phút) |
 | GET | `/events` | Sự kiện gần đây |
@@ -202,6 +202,8 @@ curl -b cookies.txt "http://127.0.0.1:8000/reports/summary?days=7"
 | GET, POST | `/child-accounts` | Xem, tạo tài khoản chỉ-xem cho con |
 | DELETE | `/child-accounts/{id}` | Xóa tài khoản của con |
 | GET | `/audit` | Nhật ký kiểm toán |
+
+**Quản trị viên** (tạo bằng `python server/tao_admin.py <email>`): `GET /admin/overview`, chỉ có số tổng, không có dữ liệu của gia đình nào.
 
 **Trẻ (tài khoản chỉ-xem):**
 
@@ -226,33 +228,23 @@ Chung: `GET /health` kiểm tra máy chủ còn sống.
 
 ```
 beduyai/
-├── main.py                    # máy chủ FastAPI
-├── test_basic.py              # 80 kiểm thử tự động
-├── pytest.ini
-├── requirements.txt
-├── .env.example               # mẫu cấu hình (khóa ký chính sách)
-├── dist/                      # giao diện web của cha mẹ và của con
-├── scripts/
-│   ├── seed_demo.py           # tài khoản demo và dữ liệu mẫu
-│   ├── gia_lap_agent.py       # giả lập agent, thử trọn luồng
-│   ├── do_do_tre.py           # đo độ trễ lệnh khẩn (phụ lục M4)
-│   └── lam_lai_chung_chi.sh   # ký lại chứng chỉ máy chủ khi đổi mạng
-├── docs/
-│   ├── so-do-kien-truc.png
-│   ├── so-do-ket-noi.png
-│   └── GIAO-TIEP-AGENT.md
+├── agent/          # chạy trên máy Windows của trẻ (có README riêng)
+├── server/         # máy chủ FastAPI: main.py, seed_demo.py, tao_khoa.py, tao_admin.py
+├── dashboard/      # giao diện web của cha mẹ và của con
+├── tests/          # test_server.py (96) và test_tich_hop.py (5 kịch bản)
+├── scripts/        # giả lập agent, đo độ trễ, ký lại chứng chỉ
+├── docs/           # báo cáo, giao thức, quyền riêng tư, số đo
+├── demo/           # video demo
 └── README.md
 ```
 
 Không có trong Git: `.env`, `certs/`, `beduyai.db`, `cookies.txt`.
 
-## Việc còn lại
+## Giới hạn hiện tại
 
-- [ ] Agent gửi số phút đã dùng (`used_sec`) kèm nhịp tim; báo cáo theo ngày và màn hình của trẻ lấy từ đó
-- [ ] Mô hình 1 phụ huynh : n trẻ (bảng `children`, chính sách theo từng bé)
-- [ ] Mã hóa trường nhạy cảm bằng AES-GCM
-- [ ] Dashboard: màn hình báo cáo, màn hình cho trẻ, nút tạo mã ghép đôi gọi `/pairing-codes`
-- [ ] Giới hạn số lần đoán mã ghép đôi; vai trò `admin`
+- Luật đặt chung cho cả tài khoản phụ huynh, chưa tách theo từng bé. Máy thì đã gắn được với từng bé.
+- "Mở khóa" gửi lệnh cộng 1 phút, vì agent mở khóa khi được cộng giờ.
+- Khóa HMAC dùng chung nằm trên máy của trẻ; bản sau nên đổi sang chữ ký khóa công khai (Ed25519).
 
 ## Nhóm
 

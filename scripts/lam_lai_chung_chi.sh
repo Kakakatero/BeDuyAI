@@ -37,5 +37,5 @@ echo "SHA-256 của ca.crt (phải giống lúc đã đối chiếu với Trí):
 shasum -a 256 "$CERTS/ca.crt"
 echo
 echo "Xong. Chạy server:"
-echo "  BEDUYAI_COOKIE_SECURE=1 uvicorn main:app --host 0.0.0.0 --port 8443 --ssl-keyfile certs/server.key --ssl-certfile certs/server.crt"
+echo "  BEDUYAI_COOKIE_SECURE=1 uvicorn main:app --app-dir server --host 0.0.0.0 --port 8443 --ssl-keyfile certs/server.key --ssl-certfile certs/server.crt"
 echo "Nhắn Trí đặt server_url = https://$IP:8443"

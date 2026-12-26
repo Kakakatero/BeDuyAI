@@ -1,7 +1,7 @@
 """Tạo tài khoản demo và dữ liệu mẫu cho BeDuyAI (README ghi sẵn tài khoản này).
 
 Chạy ở thư mục beduyai (cần file .env có BEDUYAI_POLICY_KEY, giống lúc chạy server):
-    python scripts/seed_demo.py
+    python server/seed_demo.py
 
 Script gọi chính các đường API của server (đăng ký, đăng nhập, tạo mã ghép đôi, ghép đôi,
 đặt luật, gửi sự kiện) ngay trong tiến trình, không cần bật uvicorn. Dữ liệu ghi vào
@@ -17,7 +17,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))  # để import được main.py
+sys.path.insert(0, str(Path(__file__).resolve().parent))  # để import được main.py
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -71,8 +71,8 @@ def make_events(rng):
         if back % 2 == 0:
             add(day + timedelta(minutes=200), "blocked_app", "game-bi-chan.exe")
         if back in (0, 3):
-            add(day + timedelta(minutes=280), "quota_warning", "con 10 phut")
-            add(day + timedelta(minutes=290), "unlock_request", "Xin them 15 phut de lam xong bai")
+            add(day + timedelta(minutes=280), "quota_warning", "còn 10 phút")
+            add(day + timedelta(minutes=290), "unlock_request", "Xin thêm 15 phút để làm xong bài")
 
     # Chỉ gửi sự kiện đã xảy ra (hôm nay sau 15:00 có thể chưa tới giờ)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -88,6 +88,7 @@ def seed():
     check(parent.put("/policy", json={
         "daily_limit_minutes": 90, "weekend_limit_minutes": 150,
         "blocked_domains": BLOCKED_DOMAINS,
+        "blocked_apps": [{"name": "game-bi-chan.exe", "label": "Game bị chặn (mẫu)"}],
     }))
     child_new = check(parent.post("/child-accounts", json=CHILD), 409).status_code == 200
 
@@ -105,6 +106,16 @@ def seed():
             r = check(agent.post("/agent/events", json={"device_id": DEVICE_ID, "events": events[i:i + 100]},
                                  headers=auth))
             sent += r.json()["stored"]
+        # Số phút đã dùng mỗi ngày: agent thật gửi kèm nhịp tim, ở đây giả lập 7 nhịp tim của 7 ngày
+        rng = random.Random(7)
+        today = datetime.now(timezone(timedelta(hours=7))).date()
+        for back in range(DAYS):
+            check(agent.get("/agent/policy", headers=auth, params={
+                "device_id": DEVICE_ID, "applied_version": 1,
+                "used_sec": rng.randint(40, 88) * 60, "usage_day": (today - timedelta(days=back)).isoformat()}))
+        # Máy này là của bé An
+        child_id = check(parent.get("/child-accounts")).json()[0]["id"]
+        check(parent.put(f"/devices/{DEVICE_ID}/child", json={"child_id": child_id}))
 
     return {"child_created": child_new, "events_stored": sent}
 

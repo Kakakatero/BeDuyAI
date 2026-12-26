@@ -1,7 +1,7 @@
 """Giả lập một agent (máy trẻ) để thử server BeDuyAI chạy trọn luồng.
 
 Cách dùng (server đang chạy ở cửa sổ Terminal khác):
-    uvicorn main:app --port 8000
+    uvicorn main:app --app-dir server --port 8000
     python scripts/gia_lap_agent.py
     python scripts/gia_lap_agent.py http://192.168.1.10:8000   (server ở máy khác)
 

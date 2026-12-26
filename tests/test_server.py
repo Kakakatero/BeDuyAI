@@ -967,7 +967,7 @@ def test_seed_demo_creates_usable_demo_data():
     import importlib
     import sys
     from pathlib import Path
-    sys.path.insert(0, str(Path(__file__).parent / "scripts"))
+    sys.path.insert(0, str(Path(__file__).parent.parent / "server"))
     seed_demo = importlib.import_module("seed_demo")
 
     first = seed_demo.seed()
@@ -985,3 +985,203 @@ def test_seed_demo_creates_usable_demo_data():
     child = TestClient(app)
     assert child.post("/login", json=seed_demo.CHILD).status_code == 200
     assert child.get("/child/today").status_code == 200
+
+# ---------- used_sec: số phút đã dùng lấy từ bộ đếm của agent ----------
+
+def heartbeat_usage(tok, device_id, used_sec, day):
+    return TestClient(app).get("/agent/policy", headers=bearer(tok), params={
+        "device_id": device_id, "used_sec": used_sec, "usage_day": day})
+
+
+def vn_today():
+    return main.report_days(1)[0]
+
+
+def test_used_sec_drives_report_and_child_screen():
+    parent, tok = enroll_with_parent("us1@test.com", "us-dev1")
+    ev("us-dev1", "app_stop", "game.exe", 6000)  # cộng app_stop sẽ ra số sai (nhiều app mở cùng lúc)
+    assert heartbeat_usage(tok, "us-dev1", 1800, vn_today()).status_code == 200
+    body = parent.get("/reports/summary").json()
+    assert body["usage_source"] == "used_sec"
+    assert body["days"][-1]["minutes"] == 30.0
+    child = child_client(parent, "us1-be@test.com")
+    assert child.get("/child/today").json()["used_minutes"] == 30.0
+
+
+def test_used_sec_never_goes_down_and_bad_values_rejected():
+    parent, tok = enroll_with_parent("us2@test.com", "us-dev2")
+    heartbeat_usage(tok, "us-dev2", 1200, vn_today())
+    heartbeat_usage(tok, "us-dev2", 60, vn_today())  # số nhỏ hơn: bỏ qua
+    assert parent.get("/reports/summary").json()["days"][-1]["minutes"] == 20.0
+    assert heartbeat_usage(tok, "us-dev2", -5, vn_today()).status_code == 422
+    assert heartbeat_usage(tok, "us-dev2", 90000, vn_today()).status_code == 422
+    assert heartbeat_usage(tok, "us-dev2", 10, "hom nay").status_code == 422
+
+
+def test_old_agent_without_used_sec_still_works():
+    parent, tok = enroll_with_parent("us3@test.com", "us-dev3")
+    assert get_policy("us-dev3", bearer(tok)).status_code == 200
+    ev("us-dev3", "app_stop", "game.exe", 600)
+    body = parent.get("/reports/summary").json()
+    assert body["usage_source"] == "app_stop"
+    assert body["days"][-1]["minutes"] == 10.0
+
+
+# ---------- 1 phụ huynh : n trẻ : m thiết bị ----------
+
+def test_two_children_each_see_only_their_own_device():
+    parent, tok_an = enroll_with_parent("ch1@test.com", "may-an")
+    code = parent.post("/pairing-codes").json()["code"]
+    tok_minh = TestClient(app).post("/enroll", json={"code": code, "device_id": "may-minh"}).json()
+    an = child_client(parent, "an-ch1@test.com")
+    minh = child_client(parent, "minh-ch1@test.com")
+    ids = {c["email"]: c["id"] for c in parent.get("/child-accounts").json()}
+    assert parent.put("/devices/may-an/child", json={"child_id": ids["an-ch1@test.com"]}).status_code == 200
+    assert parent.put("/devices/may-minh/child", json={"child_id": ids["minh-ch1@test.com"]}).status_code == 200
+
+    heartbeat_usage(tok_an, "may-an", 600, vn_today())
+    heartbeat_usage(tok_minh, "may-minh", 1200, vn_today())
+    ev("may-minh", "app_stop", "bimat-cua-minh.exe", 300)
+    today_an = an.get("/child/today").json()
+    assert today_an["used_minutes"] == 10.0
+    assert today_an["apps"] == []
+    assert minh.get("/child/today").json()["used_minutes"] == 20.0
+
+    # Server tự ghi child_id vào sự kiện theo máy, không tin giá trị agent gửi
+    agent_batch(tok_an, "may-an", [("e1", iso(time.time()))])
+    row = [e for e in parent.get("/events").json() if e["device_id"] == "may-an"][0]
+    assert row["child_id"] == str(ids["an-ch1@test.com"])
+
+
+def test_cannot_assign_device_or_child_of_another_family():
+    parent_a, _ = enroll_with_parent("ch2a@test.com", "may-2a")
+    parent_b = make_client("ch2b@test.com")
+    child_client(parent_b, "be-2b@test.com")
+    child_b = parent_b.get("/child-accounts").json()[0]["id"]
+    assert parent_a.put("/devices/may-2a/child", json={"child_id": child_b}).status_code == 404
+    assert parent_b.put("/devices/may-2a/child", json={"child_id": child_b}).status_code == 404
+
+
+def test_deleting_child_account_unlinks_device():
+    parent, _ = enroll_with_parent("ch3@test.com", "may-3")
+    child_client(parent, "be-3@test.com")
+    cid = parent.get("/child-accounts").json()[0]["id"]
+    parent.put("/devices/may-3/child", json={"child_id": cid})
+    assert parent.get("/devices").json()[0]["child_email"] == "be-3@test.com"
+    parent.delete(f"/child-accounts/{cid}")
+    assert parent.get("/devices").json()[0]["child_id"] is None
+
+
+# ---------- Chính sách: ứng dụng, nhóm nội dung, SafeSearch ----------
+
+def test_blocked_apps_and_categories_reach_agent_signed():
+    parent, tok = enroll_with_parent("pa1@test.com", "pa-dev1")
+    sha = "ab" * 32
+    r = parent.put("/policy", json={
+        "daily_limit_minutes": 90, "blocked_domains": [],
+        "blocked_apps": [{"name": "game.exe", "sha256": sha, "label": "Game"}],
+        "blocked_categories": ["adult", "gambling"], "safesearch": False})
+    assert r.status_code == 200
+    body = get_policy("pa-dev1", bearer(tok)).json()
+    assert agent_check_signature(body)
+    assert body["policy"]["blocked_apps"] == [{"name": "game.exe", "sha256": sha, "label": "Game"}]
+    assert body["policy"]["blocked_categories"] == ["adult", "gambling"]
+    assert body["policy"]["safesearch"] is False
+
+
+def test_saving_quota_keeps_apps_and_categories():
+    parent = make_client("pa2@test.com")
+    parent.put("/policy", json={"daily_limit_minutes": 90, "blocked_domains": [],
+                                "blocked_apps": [{"name": "game.exe"}], "blocked_categories": ["adult"]})
+    p = parent.put("/policy", json={"daily_limit_minutes": 60, "blocked_domains": []}).json()
+    assert [a["name"] for a in p["blocked_apps"]] == ["game.exe"]
+    assert p["blocked_categories"] == ["adult"]
+
+
+def test_policy_defaults_block_all_six_groups():
+    p = make_client("pa3@test.com").get("/policy").json()
+    assert len(p["blocked_categories"]) == 6
+    assert p["safesearch"] is True
+
+
+def test_bad_policy_values_rejected():
+    parent = make_client("pa4@test.com")
+    base = {"daily_limit_minutes": 90, "blocked_domains": []}
+    assert parent.put("/policy", json={**base, "blocked_apps": [{"name": "a.exe", "sha256": "xyz"}]}).status_code == 422
+    assert parent.put("/policy", json={**base, "blocked_categories": ["la"]}).status_code == 422
+    assert parent.put("/policy", json={**base, "schedule": [[True] * 48] * 6}).status_code == 422
+    assert parent.put("/policy", json={**base, "schedule": [[True] * 47] * 7}).status_code == 422
+
+
+# ---------- Mã hóa AES-GCM ----------
+
+def test_audit_secrets_encrypted_in_database_but_readable_by_owner(monkeypatch):
+    monkeypatch.setenv("BEDUYAI_DATA_KEY", "11" * 32)
+    parent = make_client("aes1@test.com")
+    parent.put("/policy", json={"daily_limit_minutes": 45, "blocked_domains": ["bimat.test"]})
+    with db() as conn:
+        raw = conn.execute("SELECT ip, new_value FROM audit_log WHERE action = 'policy_updated' "
+                           "ORDER BY id DESC LIMIT 1").fetchone()
+    assert raw["ip"].startswith("enc1:") and "testclient" not in raw["ip"]
+    assert "bimat.test" not in raw["new_value"]  # mở thẳng file CSDL cũng không đọc được
+    row = [x for x in parent.get("/audit").json() if x["action"] == "policy_updated"][0]
+    assert row["ip"] == "testclient"
+    assert json.loads(row["new_value"])["blocked_domains"] == ["bimat.test"]
+
+
+def test_encrypted_value_tampered_or_moved_is_detected(monkeypatch):
+    monkeypatch.setenv("BEDUYAI_DATA_KEY", "22" * 32)
+    secret = main.encrypt_field("192.0.2.1", "ip")
+    assert main.encrypt_field("192.0.2.1", "ip") != secret  # nonce khác nhau mỗi lần
+    assert main.decrypt_field(secret, "ip") == "192.0.2.1"
+    assert "sai khóa" in main.decrypt_field(secret, "new_value")  # chép sang cột khác
+    monkeypatch.setenv("BEDUYAI_DATA_KEY", "33" * 32)
+    assert "sai khóa" in main.decrypt_field(secret, "ip")
+    assert main.decrypt_field("chu thuong cu", "ip") == "chu thuong cu"
+
+
+# ---------- Đoán mã ghép đôi, admin, phân trang, tạo khóa ----------
+
+def test_guessing_pairing_codes_is_rate_limited(clean_ip, monkeypatch):
+    monkeypatch.setattr(main, "IP_FAIL_LIMIT", 3)
+    parent = make_client("rl1@test.com")
+    code = parent.post("/pairing-codes").json()["code"]
+    for _ in range(3):
+        assert TestClient(app).post("/enroll", json={"code": "SAISAISA", "device_id": "rl"}).status_code == 400
+    assert TestClient(app).post("/enroll", json={"code": code, "device_id": "rl"}).status_code == 429
+    assert login_as("rl1@test.com", "matkhau123").status_code == 200  # đoán mã không khóa việc đăng nhập
+
+
+def test_admin_sees_only_totals():
+    from tao_admin import create_admin
+    create_admin("admin1@test.com", "mat-khau-admin")
+    admin = TestClient(app)
+    assert admin.post("/login", json={"email": "admin1@test.com", "password": "mat-khau-admin"}).status_code == 200
+    assert admin.get("/me").json()["role"] == "admin"
+    body = admin.get("/admin/overview").json()
+    assert body["parents"] > 0 and body["devices"] > 0
+    assert all(isinstance(v, int) for v in body.values())  # chỉ có số, không có tên hay nội dung
+    for path in ("/events", "/devices", "/audit", "/reports/summary", "/child/today"):
+        assert admin.get(path).status_code == 403
+    assert make_client("notadmin@test.com").get("/admin/overview").status_code == 403
+
+
+def test_events_pagination():
+    parent, _ = enroll_with_parent("pg1@test.com", "pg-dev1")
+    for i in range(5):
+        ev("pg-dev1", "domain_query", f"trang{i}.test")
+    page1 = parent.get("/events", params={"limit": 2}).json()
+    page2 = parent.get("/events", params={"limit": 2, "offset": 2}).json()
+    assert [e["subject"] for e in page1 + page2] == ["trang4.test", "trang3.test", "trang2.test", "trang1.test"]
+    assert parent.get("/events", params={"limit": 201}).status_code == 422
+
+
+def test_key_script_adds_missing_keys_without_touching_old_ones(tmp_path):
+    from tao_khoa import main as make_keys
+    env = tmp_path / ".env"
+    env.write_text("BEDUYAI_POLICY_KEY=khoa-cu", encoding="utf-8")  # không có ký tự xuống dòng ở cuối
+    assert make_keys(env) == ["BEDUYAI_DATA_KEY"]
+    lines = env.read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "BEDUYAI_POLICY_KEY=khoa-cu"
+    assert len(lines[1].split("=")[1]) == 64
+    assert make_keys(env) == []

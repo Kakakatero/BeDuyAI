@@ -243,7 +243,6 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;ba
 .token-code{font:800 34px/1.2 var(--font-display);letter-spacing:8px;text-align:center;padding:22px;background:var(--sun-light);border:2.5px dashed var(--ink);border-radius:16px;margin:20px 0;overflow-wrap:anywhere}
 .audit-value{display:flex;align-items:center;gap:8px;font-size:14px;margin-top:9px;flex-wrap:wrap}
 .audit-value del{color:var(--muted)}
-.notebook{background-color:#fffdf2;background-image:linear-gradient(90deg,transparent 58px,#f2a8a0 58px,#f2a8a0 60px,transparent 60px),repeating-linear-gradient(transparent 0 35px,#d6e2f8 35px 37px);padding-left:86px}
 .report-bars{display:grid;gap:14px;margin-top:20px}
 .report-row{display:grid;grid-template-columns:150px 1fr 74px;gap:12px;align-items:center;font-size:14px}
 .report-row .progress{margin:0;height:14px}
@@ -408,7 +407,7 @@ dialog::backdrop{background:#1b244770;backdrop-filter:blur(4px)}
   .sidebar-backdrop{position:fixed;inset:0;background:#1b244766;z-index:25;backdrop-filter:blur(2px)}
   .app-body{margin-left:0}.topbar{height:66px;padding:0 16px}.mobile-menu{display:grid}
   .breadcrumb>span{display:none}.breadcrumb strong{font-size:17px;line-height:1.15}.breadcrumb .icon{display:none}
-  .demo-long{display:none}.top-actions{gap:8px}.top-actions .btn{font-size:14px;padding:4px 10px}.top-actions .long{display:none}.top-actions .short{display:inline}.top-actions .btn .icon{display:none}
+  .demo-long{display:none}.top-actions{gap:8px}.top-actions>.badge{display:none}.children-bar>.row{min-width:0;flex-wrap:wrap}.top-actions .btn{font-size:14px;padding:4px 10px}.top-actions .long{display:none}.top-actions .short{display:inline}.top-actions .btn .icon{display:none}
   .main{padding:22px 16px}.hero-dashboard h1{font-size:34px}.hero-copy>p:not(.tag){font-size:16px}
   .stats{grid-template-columns:1fr 1fr;gap:12px}.stats>.stat:last-child:nth-child(odd){grid-column:1/-1}
   .stat{padding:16px}.stat-value{font-size:34px}.stat-footer{font-size:12.5px}
@@ -417,7 +416,7 @@ dialog::backdrop{background:#1b244770;backdrop-filter:blur(4px)}
   .page-intro{align-items:flex-start}.page-intro h1{font-size:30px}.intro-sun{width:56px;height:56px}
   .panel{padding:20px;border-radius:20px}.remote-bar{padding:16px}.remote-bar .note{margin-left:0;width:100%}
   .form-grid{grid-template-columns:1fr}.list-row{gap:10px;flex-wrap:wrap}.report-row{grid-template-columns:96px 1fr 62px;gap:8px}
-  .toast{left:50%}.notebook{padding-left:64px;background-image:linear-gradient(90deg,transparent 40px,#f2a8a0 40px,#f2a8a0 42px,transparent 42px),repeating-linear-gradient(transparent 0 35px,#d6e2f8 35px 37px)}
+  .toast{left:50%}
   .landing{padding:14px 16px 0}.landing-nav{padding:6px 8px 6px 14px}.landing-nav .logo{font-size:22px}.landing-nav .logo img{width:36px;height:36px}.landing-nav .links{display:none}
   .landing-hero h1{font-size:44px}.landing-hero p:not(.tag):not(.note){font-size:16.5px}
   .benefit-strip{grid-template-columns:1fr}.benefit-strip>div{justify-content:flex-start;border-radius:20px}
@@ -426,6 +425,7 @@ dialog::backdrop{background:#1b244770;backdrop-filter:blur(4px)}
   .child-actions{grid-template-columns:1fr}.child-actions .btn{min-height:56px;font-size:18px}
   .token-code{font-size:26px;letter-spacing:5px}.table-wrap{margin:0 -6px}td,th{padding:12px 8px}}
 @media(max-width:480px){
+  .panel{min-width:0}.remote-bar h3{flex-wrap:wrap}.remote-bar select{max-width:100%}
   .hero-dashboard h1{font-size:32px}.stats{grid-template-columns:1fr}.stat-value small{display:inline}
   .category-grid{grid-template-columns:1fr}.chart{margin-left:30px}.chart .bars{gap:8px}
   .sun-clock.mini{width:84px}.landing-hero h1{font-size:40px}}
@@ -445,19 +445,19 @@ dialog::backdrop{background:#1b244770;backdrop-filter:blur(4px)}
 .account{color:var(--ink);border-top:2px dashed var(--line)}
 .account .muted{color:var(--muted)}
 .app-body .topbar .btn.yellow{background:var(--sun-light)}
-.app-body .tag{background:var(--sun-light);box-shadow:none;transform:none}
-.app-body .stat{border-width:2px;box-shadow:0 3px 0 var(--sky-deep)}
-.app-body .stat.blue{background:var(--blue-light);color:var(--ink)}
-.app-body .stat.sun,.app-body .stat.yellow{background:var(--sun-light)}
-.app-body .stat.coral,.app-body .stat.peach{background:var(--peach-light)}
-.app-body .progress{border-width:2px;height:14px}
-.app-body .progress>span,.app-body .stat.blue .progress>span{background:var(--blue-soft);border-right-width:2px}
-.app-body .stat.sun .progress>span,.app-body .stat.yellow .progress>span{background:var(--sun-soft)}
-.app-body .stat.coral .progress>span,.app-body .stat.peach .progress>span{background:var(--peach-soft)}
-.app-body .bar-stack{border-width:2px}
-.app-body .bar-stack .study{background:var(--blue-soft)}
-.app-body .bar-stack .play{background:var(--peach-soft);border-bottom-width:2px}
-.app-body .bar-col.today .study{background:var(--blue)}
+.app-body .tag,.child-shell .tag{background:var(--sun-light);box-shadow:none;transform:none}
+.app-body .stat,.child-shell .stat{border-width:2px;box-shadow:0 3px 0 var(--sky-deep)}
+.app-body .stat.blue,.child-shell .stat.blue{background:var(--blue-light);color:var(--ink)}
+.app-body .stat.sun,.app-body .stat.yellow,.child-shell .stat.sun,.child-shell .stat.yellow{background:var(--sun-light)}
+.app-body .stat.coral,.app-body .stat.peach,.child-shell .stat.coral,.child-shell .stat.peach{background:var(--peach-light)}
+.app-body .progress,.child-shell .progress{border-width:2px;height:14px}
+.app-body .progress>span,.app-body .stat.blue .progress>span,.child-shell .progress>span,.child-shell .stat.blue .progress>span{background:var(--blue-soft);border-right-width:2px}
+.app-body .stat.sun .progress>span,.app-body .stat.yellow .progress>span,.child-shell .stat.sun .progress>span,.child-shell .stat.yellow .progress>span{background:var(--sun-soft)}
+.app-body .stat.coral .progress>span,.app-body .stat.peach .progress>span,.child-shell .stat.coral .progress>span,.child-shell .stat.peach .progress>span{background:var(--peach-soft)}
+.app-body .bar-stack,.child-shell .bar-stack{border-width:2px}
+.app-body .bar-stack .study,.child-shell .bar-stack .study{background:var(--blue-soft)}
+.app-body .bar-stack .play,.child-shell .bar-stack .play{background:var(--peach-soft);border-bottom-width:2px}
+.app-body .bar-col.today .study,.child-shell .bar-col.today .study{background:var(--blue)}
 .app-body .schedule-grid .slot.on{background:var(--blue-soft)}
 .app-body .request-card{box-shadow:0 3px 0 var(--ink);transform:rotate(.6deg)}
 .app-body .request-card .tape{background:#ffbd9666;border-color:#ffbd96aa}
@@ -471,3 +471,59 @@ dialog::backdrop{background:#1b244770;backdrop-filter:blur(4px)}
 /* Đường kẻ chia sidebar và thanh trên: mảnh, nhạt */
 .sidebar{border-right:1px solid #d9e2f5}
 .app-body .topbar{border-bottom:1px solid #d9e2f5}
+
+/* 7. Chữ nhẹ hơn: tiêu đề lớn dùng Baloo 600, tiêu đề nhỏ và nút dùng Be Vietnam Pro 600. */
+.app-body h1,.child-shell h1,.login-box h1{font-weight:600;letter-spacing:0;line-height:1.2}
+.app-body h1,.app-body .hero-dashboard h1{font-size:clamp(26px,2.4vw,34px)}
+h2,h3{font-weight:600}
+h2{font-size:21px}
+h3,.btn,.tag,.tabs .tab,.art-sticker,.schedule-item strong,.team-card strong,.eyebrow{font-family:var(--font-body);font-weight:600}
+h3{font-size:15.5px}.btn{font-size:14.5px}.tag,.art-sticker{font-size:14px}.schedule-item strong,.team-card strong{font-size:15px}
+b,strong,th,.badge,.nav-link.active,.skip-link,.demo-tools summary,.schedule-grid .day-label,.bar-col.today label{font-weight:600}
+.stat-value,.sun-number strong,.big-number,.token-code,.landing-title{font-weight:600}
+.landing-hero h1{font-weight:700}
+.breadcrumb,.breadcrumb strong{font:500 15px/1.3 var(--font-body)}
+.breadcrumb strong{color:var(--ink)}
+.app-body :is(.btn,.icon-btn,.panel,.child-chip,.tab,input,select),.child-shell :is(.btn,.panel,.tab,input,select){border-width:2px}
+
+/* 8. Menu trái vừa một màn hình, không phải cuộn. */
+.sidebar{padding:18px 14px 12px}
+.sidebar .logo{margin:0 8px 16px;font-size:24px}
+.sidebar .logo img{width:38px;height:38px}
+.sidebar nav{gap:2px}
+.nav-link{padding:0 12px;min-height:42px;border-width:2px;font-size:14.5px;font-weight:500}
+.nav-link .icon{width:20px;height:20px}
+.sidebar-bottom{padding-top:12px;gap:10px}
+.team-card{padding:12px 14px}.team-faces .avatar{width:34px;height:34px;font-size:19px}
+@media(max-height:760px){.team-card{display:none}}
+@media(max-height:560px){.nav-link{min-height:34px}.sidebar .logo{margin-bottom:8px}}
+
+/* 9. Nhật ký dạng trang vở. --line-h là một dòng kẻ; mọi chữ trong vở đều cao đúng một dòng. */
+.notebook{--line-h:36px;--gutter:92px;border:2px solid var(--ink);border-radius:var(--radius);box-shadow:0 5px 0 var(--sky-deep);padding:var(--line-h) 28px var(--line-h) 0;font-size:15px;line-height:var(--line-h);
+  background:linear-gradient(90deg,transparent var(--gutter),#f2a8a0 var(--gutter),#f2a8a0 calc(var(--gutter) + 2px),transparent calc(var(--gutter) + 2px)),repeating-linear-gradient(transparent 0 calc(var(--line-h) - 1px),#d9e4f8 calc(var(--line-h) - 1px) var(--line-h)) 0 -7px,#fffdf2}
+.note-day{font:600 18px/var(--line-h) var(--font-display);padding-left:calc(var(--gutter) + 20px);color:var(--blue-deep)}
+.note-row+.note-day{margin-top:var(--line-h)}
+.note-row{display:grid;grid-template-columns:var(--gutter) minmax(0,1fr) auto;column-gap:20px}
+.note-row time{text-align:right;padding-right:14px;margin-right:-0px;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.note-row p{overflow-wrap:anywhere}
+.note-row b{font-weight:600;margin-right:12px}
+.note-row span,.note-row p+p{color:var(--ink-soft)}
+.note-row small{font-size:12.5px;color:var(--muted)}
+.note-row del{color:var(--muted)}
+@media(max-width:760px){.notebook{--gutter:58px;padding-right:14px;font-size:14px}.note-row{column-gap:12px}.note-row time{padding-right:8px;font-size:13px}.note-day{padding-left:calc(var(--gutter) + 12px)}.note-row small{display:none}.note-row b{display:block}}
+
+/* 10. Khung chào ở trang Tổng quan: chữ và tranh chung một khung. */
+.app-body .hero-dashboard{grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:center;margin:0 0 28px;padding:0 24px 0 40px;background:var(--sun-light);border:2px solid var(--ink);border-radius:28px;box-shadow:0 5px 0 var(--sky-deep)}
+.app-body .hero-dashboard h1{font-size:clamp(34px,3.3vw,46px);line-height:1.15}
+.hero-dashboard .hero-copy{padding:26px 0}
+.hero-dashboard .tag{background:#fff}
+.hero-dashboard .hero-copy>p:not(.tag){margin:12px 0 22px;font-size:16.5px;max-width:42ch}
+.hero-dashboard .hero-art-wrap{align-self:center}
+.hero-dashboard .hero-art-wrap:before,.hero-dashboard .art-sticker{display:none}
+.hero-dashboard .hero-art{width:auto;height:356px;max-height:none;max-width:100%;margin:-12px 0 -8px;display:block}
+@media(max-width:1180px){.hero-dashboard .hero-art{height:270px}}
+@media(max-width:950px){.app-body .hero-dashboard{grid-template-columns:1fr;gap:0;padding:0 22px}.hero-dashboard .hero-copy{padding:22px 0 8px}.app-body .hero-dashboard h1{font-size:32px}.hero-dashboard .hero-art{height:auto;width:100%;max-height:260px;margin:0}}
+
+/* 11. Góc của con: bốn ô số liệu xếp 2 × 2 cho đều. */
+.stats.stats-2{grid-template-columns:1fr 1fr}
+@media(max-width:480px){.stats.stats-2{grid-template-columns:1fr 1fr}.stats-2 .stat{padding:14px}.stats-2 .stat-value small{font-size:13px}}

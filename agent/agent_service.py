@@ -383,9 +383,12 @@ class Agent:
             log.warning("Gửi sự kiện lỗi: %s -> vẫn giữ trong hàng đợi, lần sau gửi lại", e)
 
     def fetch_policy(self):
-        """GET /agent/policy, kèm applied_version = phiên bản agent ĐANG áp dụng."""
+        """GET /agent/policy, kèm applied_version = phiên bản agent ĐANG áp dụng và số giây đã dùng hôm nay."""
         path = (f"/agent/policy?device_id={quote(self.config['device_id'])}"
                 f"&applied_version={self.policy.get('policy_version', 0)}")
+        # Đề mục 4.3: nhịp tim gửi kèm quota đã dùng. usage_day là ngày bộ đếm đang đếm (theo giờ máy này).
+        if self.quota.day:
+            path += f"&used_sec={int(self.quota.used)}&usage_day={self.quota.day}"
         return self.link.call("GET", path)
 
     def apply_policy(self, policy):
