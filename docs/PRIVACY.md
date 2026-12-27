@@ -1,22 +1,27 @@
 # Chính sách Quyền riêng tư & Dữ liệu — BeDuyAI
 
-Tài liệu này mô tả toàn bộ dữ liệu được thu thập, lưu trữ và xử lý trong hệ thống **BeDuyAI** (theo yêu cầu mục F3 & trang 9 của đề bài).
+Tài liệu này mô tả toàn bộ dữ liệu được thu thập, lưu trữ, mã hóa và xóa trong hệ thống **BeDuyAI** theo yêu cầu F3 và F5 của đề bài (đã cập nhật khớp với `server/main.py` trên nhánh `tich-hop`).
 
 ---
 
 ## 1. Bảng đặc tả dữ liệu (Dành cho đánh giá kỹ thuật)
 
-| Trường / Nhóm dữ liệu | Lưu ở đâu | Mục đích sử dụng | Thời hạn lưu trữ | Ai xem được |
+| Nhóm dữ liệu / Bảng SQLite | Lưu ở đâu | Mục đích sử dụng | Thời hạn lưu trữ | Ai xem được |
 |---|---|---|---|---|
-| **Tài khoản phụ huynh** (`users.email`, `users.password_hash`) | Server (`beduyai.db`) | Đăng nhập, xác thực phụ huynh và liên kết thiết bị. Mật khẩu được băm bằng Argon2id (kèm salt), không lưu bản rõ. | Đến khi phụ huynh xóa tài khoản (`DELETE /me`) | Chỉ phụ huynh sở hữu tài khoản |
-| **Phiên đăng nhập web** (`sessions.token`, `expires_at`) | Server (`beduyai.db`) & Cookie trình duyệt (`HttpOnly`, `SameSite=Lax`) | Duy trì trạng thái đăng nhập cho trình duyệt (vì HTTP là stateless). | 12 giờ (hoặc đến khi đăng xuất `POST /logout`) | Chỉ hệ thống Server kiểm tra phiên |
-| **Mã ghép đôi** (`pairing_codes.code_hash`, `expires_at`, `used`) | Server (`beduyai.db`) | Ghép đôi thiết bị mới của trẻ vào tài khoản phụ huynh mà không cần nhập mật khẩu cha mẹ trên máy trẻ. Lưu dạng băm SHA-256. | 10 phút, dùng 1 lần | Server (phụ huynh chỉ thấy mã gốc lúc tạo trong 10 phút) |
-| **Định danh & Token thiết bị** (`devices.device_id`, `last_seen`, `applied_version`, `device_tokens.token_hash`) | Server (`beduyai.db`) & bộ nhớ cục bộ của Agent | Xác thực thiết bị hợp lệ, theo dõi trạng thái trực tuyến (nhịp tim, ngưỡng 90 giây) và phiên bản chính sách đang áp. | Access token: 15 phút; Refresh token: 30 ngày; Device: đến khi gỡ (`DELETE /devices/{id}`) | Phụ huynh sở hữu thiết bị |
-| **Chính sách sử dụng** (`policies`: `daily_limit_minutes`, `weekend_limit_minutes`, `blocked_domains`, `schedule_json`, `version`) | Server (`beduyai.db`) & bản sao đệm trên Agent | Lưu hạn mức thời gian ngày thường/cuối tuần, lịch tuần 7×48 và danh sách tên miền chặn; ký HMAC-SHA256 khi gửi xuống Agent. | Đến khi phụ huynh sửa hoặc xóa tài khoản | Phụ huynh (xem/sửa) và Trẻ (chỉ xem trên giao diện minh bạch) |
-| **Sự kiện hoạt động** (`events`: `ts`, `device_id`, `child_id`, `type`, `subject`, `duration_sec`, `policy_id`, `event_hash`) | Server (`beduyai.db`) & hàng đợi cục bộ trên Agent | Ghi nhận thời lượng dùng, tên ứng dụng hoặc tên miền cấp hai (không lưu URL đầy đủ), cảnh báo hạn mức, yêu cầu mở khóa để hiển thị báo cáo minh bạch. | Mục tiêu thiết kế: tối đa 90 ngày; phụ huynh có thể xóa ngay bất cứ lúc nào (`DELETE /events`) | Phụ huynh và Trẻ (màn hình "Hôm nay em đã dùng gì") |
-| **Nhật ký kiểm toán** (`audit_log`: `ts`, `user_id`, `action`, `detail`) | Server (`beduyai.db`) | Ghi lại các thao tác quan trọng (đăng nhập, thêm/gỡ thiết bị, sửa chính sách, tạo mã ghép đôi, xóa sự kiện) để đảm bảo minh bạch. | Đến khi xóa tài khoản (`DELETE /me`) | Phụ huynh và Trẻ (nguyên tắc minh bạch) |
+| **Tài khoản (`users`: `email`, `password_hash`, `role`, `parent_id`)** | `server/` (`beduyai.db`) | Đăng nhập và phân quyền 3 vai trò (`parent`, `child`, `admin`). Mật khẩu băm **Argon2id** (có salt), tối thiểu 10 ký tự. | Đến khi phụ huynh xóa tài khoản (`DELETE /me`) | Chỉ chủ tài khoản; admin chỉ xem thống kê hệ thống (`/admin/overview`) |
+| **Chống dò mật khẩu (`login_failures`)** | `server/` (`beduyai.db`) | Ghi nhận số lần đăng nhập sai theo email để khóa tạm 15 phút sau 5 lần sai liên tiếp. | Xóa khi đăng nhập đúng hoặc xóa tài khoản | Chỉ hệ thống server |
+| **Phiên đăng nhập (`sessions`: `token`, `user_id`, `expires_at`, `csrf`)** | `server/` (`beduyai.db`) & Cookie trình duyệt (`HttpOnly`, `SameSite=Lax`, `Secure` khi HTTPS) | Duy trì đăng nhập web (HTTP stateless) và xác thực mã chống **CSRF** (`X-CSRF-Token`) cho mọi thao tác ghi. | 12 giờ (hoặc đến khi gọi `POST /logout`) | Chỉ hệ thống server |
+| **Mã ghép đôi (`pairing_codes`: `code_hash`, `owner_id`, `expires_at`, `used`)** | `server/` (`beduyai.db`) | Ghép đôi máy trẻ vào tài khoản phụ huynh bằng mã 8 ký tự (điểm ghi nhận sự đồng ý của phụ huynh). Lưu dạng băm SHA-256. | 10 phút, dùng 1 lần | Server (phụ huynh chỉ thấy mã gốc khi tạo) |
+| **Thiết bị & Token (`devices`, `device_tokens`)** | `server/` (`beduyai.db`) & bộ nhớ cục bộ của Agent | Quản lý thiết bị thuộc phụ huynh, theo dõi `last_seen`, `applied_version`, `child_id` và xác thực agent bằng token. | Access token: 15 phút; Refresh token: 30 ngày (dùng 1 lần); gỡ máy qua `DELETE /devices/{id}` thu hồi toàn bộ token | Phụ huynh sở hữu thiết bị |
+| **Chính sách (`policies`: `daily_limit_minutes`, `weekend_limit_minutes`, `blocked_domains`, `blocked_apps`, `blocked_categories`, `safesearch`, `schedule_json`, `version`)** | `server/` (`beduyai.db`) & bản sao đệm trên Agent | Áp giới hạn giờ ngày thường/cuối tuần, lịch tuần 7×48, ứng dụng và tên miền chặn; ký **HMAC-SHA256** khi gửi xuống Agent. | Đến khi phụ huynh sửa hoặc xóa tài khoản | Phụ huynh (xem/sửa) và Trẻ (chỉ xem trên giao diện minh bạch) |
+| **Sự kiện hoạt động (`events`: đúng 7 trường chuẩn `ts`, `device_id`, `child_id`, `type`, `subject`, `duration_sec`, `policy_id` + `event_hash`)** | `server/` (`beduyai.db`) & hàng đợi cục bộ trên Agent | Ghi nhận thời gian dùng, tên ứng dụng hoặc tên miền (không lưu URL đầy đủ), lần chặn và yêu cầu xin thêm giờ. | Tự động xóa sau **90 ngày**; phụ huynh có thể xóa ngay cả hai phía qua `DELETE /events` (gửi lệnh `wipe_data` cho Agent) | Phụ huynh sở hữu và Trẻ (màn hình *"Hôm nay em đã dùng gì"*) |
+| **Lệnh khẩn (`commands`)** | `server/` (`beduyai.db`) | Lưu trạng thái lệnh gửi qua WebSocket `/ws/agent` (`lock_now`, `add_time`, `wipe_data`), có chữ ký HMAC và gửi bù khi máy con nối lại. | Theo vòng đời thiết bị / xóa khi gỡ máy | Phụ huynh sở hữu và Agent của thiết bị đó |
+| **Nhật ký kiểm toán (`audit_log`: `ts`, `user_id`, `action`, `detail`, `ip`)** | `server/` (`beduyai.db`) | Ghi nhận mọi thao tác quan trọng kèm địa chỉ IP và giá trị cũ/mới; trường nhạy cảm được **mã hóa AES-GCM**. | Đến khi xóa tài khoản (`DELETE /me`) | Phụ huynh và Trẻ (ẩn các mục đăng nhập/đăng ký riêng của bố mẹ) |
 
-> **Lưu ý về thu gọn dữ liệu:** Hệ thống chỉ lưu **tên ứng dụng** hoặc **tên miền cấp hai** trong trường `subject`, tuyệt đối không lưu URL đầy đủ, không chụp ảnh màn hình, không ghi phím bấm (keylogger).
+> **Cam kết minh bạch & Không có chế độ ẩn (F5):**
+> * BeDuyAI **không có chế độ ẩn (stealth mode)**, không chụp ảnh màn hình, không ghi phím bấm (keylogger), không đọc tin nhắn và không lưu URL đầy đủ.
+> * Biểu tượng khay hệ thống (Tray UI) luôn hiển thị trên máy trẻ.
+> * Chỉ dùng cho trẻ mình giám hộ hợp pháp, không cài lên thiết bị của người lớn khác.
 
 ---
 
@@ -24,11 +29,13 @@ Tài liệu này mô tả toàn bộ dữ liệu được thu thập, lưu trữ
 
 Chào em! **BeDuyAI** là công cụ giúp em và ba mẹ cùng thống nhất giờ dùng máy tính một cách công bằng và rõ ràng — **không phải phần mềm theo dõi lén**.
 
-* **Ứng dụng có ghi lại gì không?**
-  * Có, ứng dụng chỉ ghi lại **em đã mở app nào**, **truy cập tên trang web nào** (ví dụ `wikipedia.org`, không lưu chi tiết em xem bài nào), và **tổng thời gian đã dùng** trong ngày.
-  * Ứng dụng **không** chụp màn hình, **không** đọc tin nhắn, **không** ghi lại mật khẩu hay những gì em gõ.
-* **Ai xem được thông tin này?**
+* **Phần mềm có ghi lại gì không?**
+  * Có, nhưng chỉ ghi vừa đủ: **em mở ứng dụng nào**, **tên trang web** (ví dụ `wikipedia.org`, không lưu chi tiết nội dung hay đường dẫn bài viết), và **tổng thời gian đã dùng** trong ngày.
+  * Phần mềm **không** chụp màn hình, **không** đọc tin nhắn, **không** ghi mật khẩu hay những gì em gõ.
+* **Ai xem được dữ liệu này?**
   * Chỉ có **ba mẹ của em** và **chính em** (qua màn hình *"Hôm nay em đã dùng gì"*).
-  * Khi ba mẹ thay đổi giờ chơi hoặc danh sách trang web bị chặn, hệ thống đều ghi lại trong **Nhật ký** để em cũng biết khi nào có thay đổi.
-* **Em có thể xin thêm giờ không?**
-  * Có! Khi sắp hết giờ, ứng dụng sẽ báo trước để em kịp lưu bài, và em có thể bấm nút gửi yêu cầu xin thêm giờ tới ba mẹ.
+  * Mỗi khi ba mẹ đổi giờ chơi hoặc danh sách chặn, hệ thống đều ghi lại trong mục **Ai đổi quy tắc?** để em biết rõ.
+* **Dữ liệu giữ bao lâu?**
+  * Lịch sử hoạt động tự xóa sau **90 ngày**. Ba mẹ cũng có nút xóa toàn bộ dữ liệu trên cả máy chủ lẫn máy của em.
+* **Em có thể lên tiếng không?**
+  * Có! Khi sắp hết giờ, máy sẽ nhắc trước để em kịp lưu bài, và em có thể bấm **Xin thêm giờ** để gửi lời nhắn tới ba mẹ.

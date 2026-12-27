@@ -5,142 +5,176 @@
 
 * **Trường:** Đại học Khoa học Tự nhiên – ĐHQG TP.HCM (Khoa CNTT)
 * **Môn học:** Mạng máy tính
-* **Nhóm thực hiện:** Trình – Duy – Trí
-* **Kho lưu trữ mã nguồn:** `beduyai`
+* **Nhóm thực hiện:** Trình – Duy – Trí *(bổ sung họ tên đầy đủ, MSSV, tên giảng viên khi ghép `BaoCao.docx`)*
+* **Kho lưu trữ mã nguồn:** `beduyai` (nhánh tích hợp: `tich-hop`)
 
 ---
 
 ## MỤC LỤC
 
-1. Chương 1: Tổng quan & Đặt vấn đề
-2. Chương 2: Kiến trúc hệ thống & Giao thức truyền thông
-3. Chương 3: Thiết kế & Hiện thực chi tiết
-4. Chương 4: Bảo mật & Quyền riêng tư
-5. Chương 5: Kiểm thử & Đánh giá
-6. Chương 6: Kết luận, Hạn chế & Phân công đóng góp
+1. Chương 1: Giới thiệu
+2. Chương 2: Yêu cầu và kiến trúc
+3. Chương 3: Giao thức và xây dựng hệ thống
+4. Chương 4: Bảo mật và quyền riêng tư
+5. Chương 5: Kiểm thử, kết quả và hạn chế
+6. Chương 6: Phân công, đóng góp và khai báo AI
 
 ---
 
-## CHƯƠNG 1. TỔNG QUAN & ĐẶT VẤN ĐỀ
+## CHƯƠNG 1. GIỚI THIỆU *(Duy viết — 1,5 trang)*
 
-### 1.1. Bối cảnh và mục tiêu
-Trẻ em ngày càng tiếp xúc sớm với máy tính và Internet cho mục đích học tập lẫn giải trí. Tuy nhiên, việc sử dụng quá thời lượng hoặc truy cập các trang web không phù hợp lứa tuổi tiềm ẩn nhiều rủi ro. Thay vì xây dựng một công cụ giám sát bí mật (dễ bị lạm dụng thành *stalkerware*), đồ án hướng tới mô hình **đồng hành minh bạch** giữa phụ huynh và trẻ:
-* Phụ huynh thiết lập hạn mức thời gian (ngày thường / cuối tuần), lịch tuần và danh sách tên miền chặn từ xa qua Web Dashboard.
-* Trẻ biết rõ thời gian còn lại, lý do bị chặn và có thể xem lại nhật ký thay đổi cũng như màn hình *"Hôm nay em đã dùng gì"*.
+### 1.1. Bối cảnh
+Trẻ em trong độ tuổi **6–11 tuổi** ngày càng sử dụng máy tính thường xuyên để học tập (tra cứu, làm bài, học trực tuyến) và giải trí (vẽ, xem video, chơi trò chơi). Nếu không có giới hạn rõ ràng, trẻ dễ dùng quá thời lượng khuyến nghị hoặc vô tình truy cập những trang web và ứng dụng không phù hợp lứa tuổi. Ngược lại, nếu phụ huynh chỉ áp đặt hoặc giám sát lén, trẻ sẽ mất tin tưởng và tìm cách lách luật.
 
-### 1.2. Phạm vi sử dụng hợp pháp
-Hệ thống chỉ phục vụ mục đích quản lý thiết bị gia đình với sự đồng thuận của phụ huynh (ghi nhận thông qua thao tác ghép đôi thiết bị bằng mã 8 ký tự). Sản phẩm **không có chế độ ẩn**, luôn hiển thị giao diện khay hệ thống (Tray UI) trên máy trẻ và chỉ thu thập tối thiểu dữ liệu (tên ứng dụng, tên miền cấp hai — không lưu URL đầy đủ, không chụp màn hình, không ghi phím bấm).
+### 1.2. Mục tiêu
+Đồ án xây dựng **BeDuyAI** (OpenGuard Kids) nhằm giúp cha mẹ và con cùng đặt giờ dùng máy tính một cách **minh bạch**, gồm bốn nhóm mục tiêu chính:
+1. **Quản lý thời gian:** đặt hạn mức phút/ngày (ngày thường, cuối tuần), lịch tuần 7×48 ô (mỗi ô 30 phút), nhắc trước 10/5/1 phút và ân hạn 60 giây để con kịp lưu bài.
+2. **Lọc ứng dụng và website:** chặn/cho phép ứng dụng theo tên tiến trình kèm mã băm SHA-256 và lọc tên miền qua DNS proxy cục bộ kèm SafeSearch.
+3. **Báo cáo minh bạch:** hiển thị biểu đồ ngày/tuần, top ứng dụng và tên miền, số lần bị chặn, yêu cầu xin thêm giờ và nhật ký thay đổi mà **cả cha mẹ lẫn con đều xem được**.
+4. **Cấu hình và điều khiển từ xa:** phụ huynh chỉnh quy tắc trên Web Dashboard (hỗ trợ điện thoại), đồng bộ xuống máy trẻ qua HTTPS và gửi lệnh khẩn (khóa ngay, cộng giờ, xóa dữ liệu) qua WebSocket.
 
----
+### 1.3. Nguyên tắc "Công cụ đồng hành, không phải phần mềm theo dõi lén"
+* **Luôn hiển thị công khai:** biểu tượng khay hệ thống (Tray UI) luôn xuất hiện trên máy trẻ; sản phẩm **không có chế độ ẩn**.
+* **Xem cùng dữ liệu:** trẻ có tài khoản `child` riêng để xem *"Hôm nay em đã dùng gì"* và *"Ai đổi quy tắc?"*.
+* **Thu thập tối thiểu:** chỉ lưu 7 trường sự kiện chuẩn (không chụp màn hình, không đọc tin nhắn, không ghi phím bấm, không lưu URL đầy đủ).
 
-## CHƯƠNG 2. KIẾN TRÚC HỆ THỐNG & GIAO THỨC TRUYỀN THÔNG
-
-### 2.1. Kiến trúc tổng thể (Client – Server)
-Hệ thống áp dụng mô hình **Client – Server** thay vì Peer-to-Peer (P2P):
-* **Server (`main.py` — FastAPI + Uvicorn + SQLite):** Đóng vai trò trung tâm luôn hoạt động (*always-on*), lắng nghe tại địa chỉ IP và cổng cố định (mặc định `127.0.0.1:8000` hoặc `0.0.0.0:8000` trong LAN).
-* **Client 1 — Web Dashboard (`dist/`):** Chạy trên trình duyệt của phụ huynh, tải tài nguyên tĩnh (`index.html`, `styles.css`, `app.js`, `data.js`) và giao tiếp với Server qua REST API (HTTP/JSON).
-* **Client 2 — Windows Agent (`agent/`):** Chạy trên máy Windows của trẻ (gồm Windows Service xử lý đếm giờ, chặn ứng dụng, DNS Proxy tại `127.0.0.1:53` và Tray UI cho trẻ). Trình duyệt phụ huynh và máy trẻ **không kết nối trực tiếp** với nhau mà trao đổi gián tiếp qua Server.
-
-*(Chèn hình: `docs/so-do-kien-truc.png`)*
-
-### 2.2. Cách thức trang web hoạt động theo mô hình TCP/IP
-Khi phụ huynh truy cập Dashboard và thao tác (đăng nhập, sửa chính sách, xem báo cáo), dữ liệu đi qua 4 tầng:
-1. **Tầng Application:** Trình duyệt gửi các **HTTP Request** (`GET /`, `POST /login`, `GET /policy`, `PUT /policy`, `GET /events`...) kèm body JSON. Vì **HTTP là giao thức phi trạng thái (stateless)**, trình duyệt tự động gửi kèm **Cookie `session`** (`credentials: 'same-origin'`) để Server nhận diện phiên đăng nhập. *(Nếu dùng tên miền thay vì IP trực tiếp, trình duyệt dùng DNS — UDP port 53 — để phân giải tên miền thành IP).*
-2. **Tầng Transport:** HTTP sử dụng giao thức **TCP** (hướng kết nối, truyền tin cậy, đảm bảo thứ tự và không mất gói). Thông qua **Socket API**, Uvicorn gọi `socket()`, `bind()` vào port `8000`, `listen()`, `accept()`; trình duyệt gọi `connect()` (bắt tay 3 bước SYN / SYN-ACK / ACK) rồi `send()`/`recv()`. Dữ liệu được gắn **TCP Header** (Port nguồn, Port đích `8000`) thành **Segment**.
-3. **Tầng Network:** Gắn **IP Header** (IP nguồn, IP đích) thành **Packet** để định tuyến và chuyển tiếp qua Router (hoặc đi qua giao diện loopback `127.0.0.1` nếu chạy trên cùng máy).
-4. **Tầng Data Link & Physical:** Gắn **MAC Header** (tra địa chỉ MAC qua ARP trong LAN) và **FCS** thành **Frame**, truyền dưới dạng chuỗi **Bits** qua cáp mạng/Wi-Fi. Tại Server, gói tin được phân rã ngược từ dưới lên và đẩy vào đúng tiến trình FastAPI qua port `8000`.
-
-*(Chèn hình: `docs/so-do-ket-noi.png`)*
-
-### 2.3. Vòng đời giao tiếp giữa Agent và Server
-Chi tiết đặc tả được ghi nhận trong `docs/GIAO-TIEP-AGENT.md`:
-1. **Ghép đôi (`POST /enroll`):** Phụ huynh tạo mã 8 ký tự trên Web (`POST /pairing-codes`, sống 10 phút, dùng 1 lần). Agent gửi mã kèm `device_id` để nhận cặp **Access Token** (15 phút) và **Refresh Token** (30 ngày, xoay vòng 1 lần).
-2. **Nhịp tim & đồng bộ chính sách (`GET /agent/policy`):** Agent hỏi định kỳ mỗi 60 giây kèm header `Authorization: Bearer <access_token>`. Server cập nhật `last_seen`, `applied_version` (quá 90 giây không thấy sẽ báo ngoại tuyến trên Web). Nếu có bản mới, Agent kiểm tra chữ ký **HMAC-SHA256** trước khi áp dụng.
-3. **Gửi sự kiện theo lô (`POST /agent/events`):** Agent gom tối đa 100 sự kiện (9 loại `type` theo đề, 7 trường chuẩn + `event_id`) gửi theo lô. Server dùng `event_hash` để chống ghi trùng khi mạng chập chờn.
-4. **Làm mới token (`POST /token/refresh`):** Khi nhận `401`, Agent dùng Refresh Token đổi cặp token mới; Refresh Token cũ bị thu hồi ngay lập tức (`revoked = 1`).
+### 1.4. Phạm vi sử dụng hợp pháp
+BeDuyAI chỉ được thiết kế cho **thiết bị của trẻ em mà phụ huynh có quyền giám hộ hợp pháp**. Việc ghép đôi máy trẻ phải thông qua mã 8 ký tự do chính phụ huynh tạo trên web (điểm ghi nhận sự đồng ý). Không được cài đặt hay sử dụng phần mềm để theo dõi máy tính của người lớn khác.
 
 ---
 
-## CHƯƠNG 3. THIẾT KẾ & HIỆN THỰC CHI TIẾT
+## CHƯƠNG 2. YÊU CẦU VÀ KIẾN TRÚC
 
-### 3.1. Máy chủ & Cơ sở dữ liệu (Phụ trách: Trình)
-* **Công nghệ:** Python, FastAPI, Uvicorn, Pydantic, SQLite (`beduyai.db`).
-* **Lược đồ CSDL SQLite (8 bảng chính trong `main.py`):**
-  * `users(id, email, password_hash)`
-  * `sessions(token, user_id, expires_at)`
-  * `devices(device_id, owner_id, last_seen, applied_version)`
-  * `policies(owner_id, version, daily_limit_minutes, blocked_domains, weekend_limit_minutes, schedule_json)`
-  * `events(id, event_hash, ts, device_id, child_id, type, subject, duration_sec, policy_id)`
-  * `audit_log(id, ts, user_id, action, detail)`
-  * `pairing_codes(code_hash, owner_id, expires_at, used)`
-  * `device_tokens(token_hash, device_id, kind, expires_at, revoked)`
-* **Nhóm API chính:**
-  * *Phụ huynh (Cookie):* `/register`, `/login`, `/logout`, `/me`, `/policy` (GET/PUT), `/pairing-codes` (POST), `/devices` (GET/POST/DELETE), `/events` (GET/DELETE), `/audit` (GET).
-  * *Agent (Bearer Token):* `/enroll`, `/token/refresh`, `/agent/policy`, `/agent/events`, `/heartbeat`.
+### 2.1. Yêu cầu và mức đáp ứng *(Duy viết — 1,5 trang)*
 
-### 3.2. Giao diện Web Dashboard (Phụ trách: Duy)
-* **Công nghệ:** HTML5, CSS3, JavaScript thuần (`dist/index.html`, `dist/styles.css`, `dist/app.js`, `dist/data.js`).
-* **Chức năng đã tích hợp với API thật:**
-  * Đăng ký, đăng nhập, đăng xuất và duy trì phiên qua Cookie (`credentials: 'same-origin'`).
-  * Hiển thị trạng thái trực tuyến/ngoại tuyến của thiết bị (dựa trên ngưỡng 90 giây), tạo mã ghép đôi 8 ký tự kèm bộ đếm ngược 10 phút.
-  * Cấu hình hạn mức ngày thường/cuối tuần, lịch tuần 7×48 và danh sách tên miền chặn (`PUT /policy`), tự động tăng `policy_version`.
-  * Hiển thị biểu đồ & thống kê từ sự kiện thật (`GET /events`), nhật ký kiểm toán (`GET /audit`), và xử lý thông báo lỗi HTTP (`401`, `403`, `409`, `422`, mất kết nối).
-  * Màn hình *"Góc của con"* minh bạch thời gian đã dùng.
+Bảng tóm tắt yêu cầu chính của đề bài và trạng thái hiện tại trên nhánh `tich-hop` (sẽ cập nhật lại lần cuối sau buổi demo 28/12):
 
-*(Nhóm bổ sung: Chèn 2–3 ảnh chụp màn hình Dashboard phụ huynh & Góc của con)*
+| Nhóm | Yêu cầu chính | Mức | Trạng thái |
+|---|---|---|---|
+| **F1** | Quota ngày thường/cuối tuần, lịch 7×48, nhắc 10/5/1 phút, ân hạn 60 giây | Bắt buộc | Cần thử lại trên máy thật |
+| **F1** | Đếm giờ thực sai số ≤ ±30 giây/giờ, chống lùi đồng hồ | Bắt buộc | Xong |
+| **F1** | Ngân sách theo nhóm ứng dụng | Nên có | Chưa làm (ghi ở 5.4) |
+| **F2** | Chặn ứng dụng theo tên + SHA-256 có thông báo lý do; SafeSearch | Bắt buộc | Cần thử lại trên máy thật |
+| **F2** | DNS proxy chặn cả miền con đạt ≥ 95% | Bắt buộc | Xong |
+| **F2** | 6 nhóm phân loại, ≥ 200 mục (điều chỉnh tên nhóm & thay miền giả người lớn) | Bắt buộc | Cần sửa trước demo |
+| **F3** | Sự kiện đúng 7 trường; biểu đồ ngày/tuần, top 10, màn hình *"Hôm nay em đã dùng gì"* | Bắt buộc | Xong |
+| **F3** | Giữ 90 ngày, xóa dữ liệu ở cả hai bên | Bắt buộc | Cần thử lại trên máy thật |
+| **F3** | `PRIVACY.md` dạng bảng và bản cho trẻ đọc | Bắt buộc | Đã cập nhật |
+| **F3** | Xuất báo cáo CSV | Nên có | Xong |
+| **F4** | Mô hình 1 phụ huynh : n trẻ : m thiết bị; quy tắc có version & chữ ký HMAC; nhật ký có IP/cũ/mới | Bắt buộc | Xong |
+| **F4** | Áp quy tắc trong 60 giây, lệnh khẩn trong 5 giây | Bắt buộc | Cần đo lại qua Wi-Fi (M4) |
+| **F4** | Gỡ cài đặt bằng mật khẩu phụ huynh | Nên có | Chưa làm (ghi ở 5.4) |
+| **F5** | Argon2id, khóa 5 lần sai, CSRF, TLS 1.2+, pinning CA, token 15 phút, AES-GCM, phân quyền | Tối thiểu | Xong |
+| **F5** | Con dùng tài khoản thường; STRIDE ≥ 8 mối đe dọa; không có chế độ ẩn | Tối thiểu | Cần thử lại / rà soát |
 
-### 3.3. Agent Windows & Lọc DNS (Phụ trách: Trí)
-* **Thành phần trong `agent/`:**
-  * `agent_service.py`: Dịch vụ nền giao tiếp với Server, đồng bộ chính sách, kiểm chứng `verify_hmac`.
-  * `dns_proxy.py`: DNS Proxy cục bộ lắng nghe truy vấn DNS, kiểm tra danh sách tên miền chặn (`blocked_domains.json`) và trả `NXDOMAIN` nếu bị chặn.
-  * `app_monitor.py` & `quota_manager.py`: Theo dõi tiến trình ứng dụng, tính toán thời gian sử dụng thực tế.
-  * `local_cache.py` & `offline_handler.py`: Lưu đệm chính sách và hàng đợi sự kiện khi mất kết nối mạng.
-  * `tray_ui.py`: Giao diện khay hệ thống hiển thị minh bạch cho trẻ.
-  * `websocket_client.py`: Thành phần kết nối WebSocket cho kênh lệnh khẩn.
+### 2.2. Kiến trúc hệ thống *(Duy viết — 2 trang)*
 
-*(Nhóm bổ sung: Mô tả ngắn luồng hoạt động chi tiết của Service và Tray UI trên Windows)*
+Hệ thống gồm **ba thành phần chính** hoạt động theo mô hình **Client – Server**:
 
----
+1. **Máy chủ (`server/main.py` — FastAPI + Uvicorn + SQLite):** Đóng vai trò trung tâm luôn sẵn sàng, lưu toàn bộ dữ liệu (`beduyai.db`), xác thực phụ huynh/trẻ/admin/agent, ký chính sách và lệnh bằng HMAC-SHA256, mã hóa nhật ký kiểm toán bằng AES-GCM, tổng hợp báo cáo và phục vụ giao diện web tĩnh.
+2. **Giao diện Web (`dashboard/` — HTML/CSS/JavaScript thuần):** Chạy trên trình duyệt máy tính và điện thoại của cha mẹ (và góc minh bạch của con). Tương tác với máy chủ qua REST API (JSON) kèm cookie phiên `HttpOnly` và mã chống CSRF.
+3. **Agent trên Windows (`agent/`):** Gồm Windows Service chạy quyền cao (đếm giờ, chặn ứng dụng, DNS Proxy cục bộ, đồng bộ chính sách, hàng đợi sự kiện ngoại tuyến) và giao diện khay hệ thống `tray_ui.py` hiển thị cho con.
 
-## CHƯƠNG 4. BẢO MẬT & QUYỀN RIÊNG TƯ
+**Vì sao agent chủ động gọi ra máy chủ?**  
+Máy tính của trẻ trong gia đình thường nằm sau router NAT, không có địa chỉ IP công cộng cố định, có thể tắt máy hoặc đổi mạng Wi-Fi bất cứ lúc nào. Do đó, việc mở cổng trên máy trẻ để máy chủ gọi vào vừa khó cấu hình vừa mở thêm bề mặt tấn công. Thay vào đó, **agent luôn chủ động kết nối ra máy chủ** qua HTTPS/WSS.
 
-Hệ thống áp dụng các cơ chế bảo mật cốt lõi sau (chi tiết xem tại [PRIVACY.md](file:///c:/Users/ACERR/Desktop/beduyai/docs/PRIVACY.md) và [THREATMODEL.md](file:///c:/Users/ACERR/Desktop/beduyai/docs/THREATMODEL.md)):
-* **Bảo vệ mật khẩu:** Băm bằng **Argon2id** kèm salt ngẫu nhiên.
-* **Bảo vệ phiên Web:** Cookie `HttpOnly` (chống đọc qua JavaScript/XSS) và `SameSite=Lax` (giảm thiểu CSRF), thời hạn 12 giờ, hủy phiên ở bảng `sessions` khi đăng xuất.
-* **Chống IDOR (Phân quyền tầng truy vấn):** Mọi thao tác đọc/xóa thiết bị, sự kiện đều ràng buộc `owner_id = user["id"]` trong SQL; mọi thao tác từ Agent đều kiểm tra `device_id == token_device`.
-* **Chống sửa đổi chính sách:** Dùng **HMAC-SHA256** với khóa bí mật `BEDUYAI_POLICY_KEY` trên JSON chuẩn hóa (`sort_keys=True, separators=(",", ":")`).
-* **Chống tranh chấp (Race Condition) & Trùng lặp:** Cập nhật nguyên tử `UPDATE pairing_codes SET used = 1 WHERE ... AND used = 0` khi ghép đôi; thu hồi Refresh Token trong 1 câu lệnh SQL; chống trùng sự kiện bằng `event_hash UNIQUE`.
+**Giao thức, tầng và cổng của từng kết nối:**
 
----
+| Kết nối | Giao thức | Tầng | Cổng mặc định | Mục đích |
+|---|---|---|---|---|
+| Web ↔ Máy chủ | HTTP/HTTPS (JSON, Cookie, CSRF) | Application trên TCP (TLS 1.2+) | `8000` (lab) / `8443` (HTTPS) | Đăng nhập, chỉnh chính sách, xem báo cáo, tạo mã ghép |
+| Agent ↔ Máy chủ (đồng bộ) | HTTP/HTTPS + Bearer Token | Application trên TCP (TLS 1.2+) | `8000` / `8443` | Ghép đôi, lấy quy tắc có chữ ký, gửi sự kiện theo lô |
+| Agent ↔ Máy chủ (lệnh khẩn) | WebSocket (`ws://` / `wss://`) | Application trên TCP (TLS 1.2+) | `8000` / `8443` | Đẩy lệnh `lock_now`, `add_time`, `wipe_data` dưới 5 giây |
+| Trình duyệt trẻ ↔ DNS Proxy | DNS (UDP) | Application trên UDP | `127.0.0.1:53` | Chặn tên miền theo nhóm/danh sách, bật SafeSearch |
+| Service ↔ Tray UI | HTTP cục bộ kèm token | Application trên TCP | `127.0.0.1` | Hiển thị đồng hồ, cảnh báo và nút xin thêm giờ |
 
-## CHƯƠNG 5. KIỂM THỬ & ĐÁNH GIÁ
+**Điểm khác với gợi ý ban đầu của đề:**  
+Nhóm dùng thư viện chuẩn **`sqlite3`** của Python trực tiếp thay vì ORM SQLAlchemy để mã nguồn gọn nhẹ, dễ kiểm soát các câu lệnh SQL nguyên tử (chống *race condition* khi ghép đôi `UPDATE pairing_codes SET used = 1 ... WHERE used = 0` và chống trùng sự kiện `INSERT OR IGNORE`), đồng thời ít phụ thuộc khi cài đặt trên máy sạch.
 
-### 5.1. Kiểm thử tự động Server (`pytest`)
-* Bộ kiểm thử [test_basic.py](file:///c:/Users/ACERR/Desktop/beduyai/test_basic.py) kiểm tra toàn bộ luồng: đăng ký/đăng nhập, cookie phiên, phân quyền IDOR (`403`), ghép đôi 1 lần/hết hạn, xoay vòng Refresh Token, chữ ký HMAC-SHA256, gửi lô sự kiện chống trùng và nhịp tim 90 giây.
-* Kết quả ghi nhận trong `README.md`: **45 test pass**.
+*Hình 2.1: Sơ đồ kiến trúc tổng thể hệ thống BeDuyAI (`docs/so-do-kien-truc.png`).*
 
-*(Nhóm bổ sung: Chèn ảnh chụp màn hình chạy lệnh `pytest -v`)*
-
-### 5.2. Đánh giá theo tiêu chí đề bài
-*(Nhóm bổ sung: Bảng tổng hợp kết quả kiểm tra thực tế các tính năng F1–F5 và bộ 50 tên miền kiểm thử)*
+### 2.3. Mô hình dữ liệu *(Trình viết — 1 trang)*
+*[Trình bổ sung nội dung & Hình 2.2]*
 
 ---
 
-## CHƯƠNG 6. KẾT LUẬN, HẠN CHẾ & PHÂN CÔNG ĐÓNG GÓP
+## CHƯƠNG 3. GIAO THỨC VÀ XÂY DỰNG HỆ THỐNG
 
-### 6.1. Kết luận
-Nhóm đã xây dựng hoàn chỉnh hệ thống **BeDuyAI** gồm Server FastAPI + SQLite, Web Dashboard trực quan cho phụ huynh/trẻ em và Windows Agent kèm DNS Proxy, đáp ứng đúng tinh thần minh bạch, không theo dõi lén.
+### 3.1. Vòng đời và giao thức *(Trình viết — 3 trang)*
+*[Trình bổ sung nội dung & Hình 3.1 + Bảng 3.1]*
 
-### 6.2. Hạn chế và hướng phát triển
-Như đã ghi nhận trong [README.md](file:///c:/Users/ACERR/Desktop/beduyai/README.md#L162-L171), một số hạng mục cần tiếp tục hoàn thiện ở phiên bản triển khai thực tế:
-* Bọc kênh truyền **HTTPS (TLS 1.2+)** kèm ghim chứng chỉ (*certificate pinning*).
-* Hoàn thiện **WebSocket** đẩy lệnh khẩn (khóa ngay, cộng giờ dưới 5 giây).
-* Bổ sung chống CSRF bằng token cho thao tác ghi, giới hạn tần suất đoán mã ghép đôi, mã hóa trường nhạy cảm bằng **AES-GCM**, tác vụ tự xóa dữ liệu sau 90 ngày và gắn `child_id` theo từng bé.
+### 3.2. Máy chủ *(Trình viết — 2 trang)*
+*[Trình bổ sung nội dung]*
 
-### 6.3. Phân công công việc & Tự đánh giá đóng góp
+### 3.3. Agent trên Windows *(Trí viết — 3 trang)*
+*[Trí bổ sung nội dung & Hình 3.2, 3.3]*
+
+### 3.4. Giao diện web (`dashboard/`) *(Duy viết — 2 trang)*
+
+Giao diện web được xây dựng bằng HTML5, CSS3 và JavaScript thuần (`dashboard/index.html`, `dashboard/styles.css`, `dashboard/data.js`, `dashboard/app.js`), không cần bước build, hỗ trợ responsive trên điện thoại (tại các mốc `@media` `950px`, `760px`, `480px`).
+
+* **Các trang của cha mẹ:**
+  * **Tổng quan (`#dashboard`):** Hiển thị thời lượng đã dùng / hạn mức ngày, thời gian còn lại (đồng hồ mặt trời), yêu cầu đang chờ, biểu đồ nhịp sinh hoạt, thanh điều khiển khẩn (`Khóa ngay`, `Mở khóa`, `+15 phút`) và trạng thái đồng bộ phiên bản quy tắc.
+  * **Hồ sơ & thiết bị (`#profiles`):** Tạo mã ghép 8 ký tự qua `POST /pairing-codes` (đếm ngược 10 phút), theo dõi trạng thái `Trực tuyến`/`Ngoại tuyến`, xem phiên bản `applied_version` máy trẻ đã áp, gắn thiết bị với bé (`PUT /devices/{id}/child`), thu hồi thiết bị (`DELETE /devices/{id}`) và quản lý tài khoản con (`/child-accounts`).
+  * **Thời gian & lịch tuần (`#schedule`):** Chỉnh hạn mức ngày thường/cuối tuần và lưới lịch 7×48 ô qua `GET/PUT /policy`.
+  * **Ứng dụng (`#apps`) & Lọc website (`#web`):** Quản lý `blocked_apps` (kèm SHA-256 tùy chọn), 6 nhóm nội dung (`blocked_categories`), `safesearch` và danh sách tên miền chặn (`blocked_domains`).
+  * **Yêu cầu (`#requests`):** Hiển thị `unlock_request` thật từ `GET /events` và nút duyệt cộng giờ gọi `POST /devices/{id}/commands`.
+  * **Báo cáo (`#reports`):** Tổng hợp 1 ngày / 7 ngày / 35 ngày từ `GET /reports/summary`, top 10 ứng dụng và tên miền, bảng chi tiết sự kiện và xuất CSV qua `GET /reports/export.csv`.
+  * **Nhật ký (`#audit`) & Quyền riêng tư (`#privacy`):** Đọc lịch sử thay đổi từ `GET /audit` (kèm IP, giá trị cũ/mới) và luồng xóa dữ liệu 2 bước (`XAC NHAN`) gọi `DELETE /events` (gửi lệnh `wipe_data`) hoặc `DELETE /me`.
+* **Góc của con (`#child`, `#child-report`, `#child-audit`, `#about`):** Trình bày thân thiện để trẻ xem giới hạn, *"Hôm nay em đã dùng gì"* (`GET /child/today`), *"Ai đổi quy tắc?"* (`GET /child/audit`) và giải thích rõ phần mềm làm gì.
+* **Cách web gọi máy chủ:** Mọi request đi qua hàm `api()` trong `dashboard/app.js`, tự đính kèm cookie phiên (`credentials: 'same-origin'`) và header `X-CSRF-Token` (đọc từ cookie `csrf_token`) cho các thao tác ghi. Hàm `parseApiError()` hiển thị rõ các mã lỗi `401`, `403`, `409`, `422`, `429` và mất kết nối máy chủ. Mọi chuỗi động đi qua `esc()` để tránh XSS.
+
+*[Chèn sau khi demo: Hình 3.4 tổng quan, Hình 3.5 báo cáo, Hình 3.6 góc của con, Hình 3.7 chụp trên điện thoại thật]*
+
+---
+
+## CHƯƠNG 4. BẢO MẬT VÀ QUYỀN RIÊNG TƯ
+
+### 4.1. Đáp ứng bảng F5 *(Trình viết — 2 trang)*
+*[Trình bổ sung nội dung & Hình 4.1]*
+
+### 4.2. Mô hình mối đe dọa *(Trí viết — 1 trang)*
+*[Trí bổ sung nội dung]*
+
+### 4.3. Quyền riêng tư và chống lạm dụng *(Duy viết — 1 trang)*
+
+* **Chỉ lưu tối thiểu 7 trường sự kiện:** `ts`, `device_id`, `child_id`, `type`, `subject`, `duration_sec`, `policy_id`. Trường `subject` chỉ ghi tên ứng dụng hoặc tên miền, không ghi URL đầy đủ, không chụp màn hình, không đọc tin nhắn hay ghi phím.
+* **Thời hạn lưu giữ 90 ngày:** Máy chủ tự động dọn sự kiện cũ quá 90 ngày; ngoài ra phụ huynh có thể chủ động xóa ngay toàn bộ dữ liệu bất cứ lúc nào.
+* **Xóa ở cả hai bên:** Khi phụ huynh xác nhận xóa (`DELETE /events`, nhập `XAC NHAN`), máy chủ xóa bảng `events` trên SQLite **và** phát lệnh `wipe_data` qua WebSocket xuống agent (nếu máy con đang tắt, lệnh sẽ chờ và thực thi khi nối lại).
+* **Không có chế độ ẩn & minh bạch:** Biểu tượng khay hệ thống luôn hiển thị trên máy trẻ; trẻ có quyền xem báo cáo của mình và nhật ký thay đổi của phụ huynh.
+* *(Ghi chú thảo luận nhóm 28/12 về việc tắt biểu tượng khay: giữ cơ chế ngừng ghi hoạt động nhưng vẫn chặn để tránh trẻ lách luật bằng cách tắt biểu tượng — cập nhật lại sau khi chốt).*
+* Bảng đặc tả dữ liệu đầy đủ và bản dành cho trẻ đọc nằm tại **`docs/PRIVACY.md`**.
+
+---
+
+## CHƯƠNG 5. KIỂM THỬ, KẾT QUẢ VÀ HẠN CHẾ
+
+### 5.1. Kiểm thử tự động *(Duy viết — 1 trang; Trình đưa kết quả chạy)*
+*[Hoàn thiện sau khi chốt ảnh chụp `pytest` — Hình 5.1 và 5.2]*
+
+### 5.2. Nghiệm thu quản lý giờ và lọc nội dung *(Trí viết — 2 trang)*
+*[Trí bổ sung nội dung]*
+
+### 5.3. Nghiệm thu báo cáo và điều khiển từ xa *(Duy viết — 1 trang)*
+*[Hoàn thiện bảng tiêu chí / cách thử / kết quả đo / đạt hay chưa sau buổi demo 28/12]*
+
+### 5.4. Hạn chế và hướng phát triển *(Trí viết — 1 trang; Trình và Duy góp ý)*
+*[Trí, Trình, Duy chốt sau buổi demo 28/12]*
+
+---
+
+## CHƯƠNG 6. PHÂN CÔNG, ĐÓNG GÓP VÀ KHAI BÁO AI *(Duy gom — 1 trang)*
+
+### 6.1. Bảng phân công và tỉ lệ đóng góp
 
 | Thành viên | Nhiệm vụ chính | Tỉ lệ đóng góp (%) |
 |---|---|---|
-| **Trình** | Máy chủ FastAPI, mô hình dữ liệu SQLite, API xác thực/chính sách/sự kiện, chữ ký HMAC, kiểm thử `pytest`. | *[Nhóm điền %]* |
-| **Duy** | Giao diện Web Dashboard phụ huynh & góc của con, tích hợp REST API (`fetch`), biểu đồ báo cáo, xử lý lỗi HTTP. | *[Nhóm điền %]* |
-| **Trí** | Windows Agent, DNS Proxy cục bộ, giám sát ứng dụng & thời lượng, bộ đệm ngoại tuyến, đo hiệu năng M4. | *[Nhóm điền %]* |
+| **Trình** | Máy chủ `server/main.py`, mô hình dữ liệu SQLite, API/WebSocket, bảo mật F5, dựng bản đầu giao diện web, tổng hợp báo cáo `BaoCao.docx`, phụ lục M1. | *[Chốt trong buổi họp 28/12]* |
+| **Duy** | Phát triển tiếp giao diện web `dashboard/`, nối API, báo cáo hiển thị, góc của con, `PRIVACY.md`, `AI_USAGE.md`, quay/dựng video demo, phụ trách viết chương 1, 2.1, 2.2, 3.4, 4.3, 5.1, 5.3, chương 6. | *[Chốt trong buổi họp 28/12]* |
+| **Trí** | Agent Windows (`agent/`), DNS proxy, quản lý quota/ứng dụng, đo lường M2–M6, `THREATMODEL.md` (STRIDE). | *[Chốt trong buổi họp 28/12]* |
+
+### 6.2. Khai báo sử dụng AI
+Xem chi tiết từng thành viên, công cụ, mục đích và cách kiểm chứng tại **`docs/AI_USAGE.md`** và **`agent/AI_USAGE.md`**.
+
+### 6.3. Tài liệu tham khảo
+*[Bổ sung khi ghép file `BaoCao.docx` cuối]*
