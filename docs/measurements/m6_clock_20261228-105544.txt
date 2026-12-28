@@ -1,0 +1,17 @@
+M6 - Đổi giờ Windows trong lúc agent đếm giờ
+Thời điểm: 2026-12-28 10:55:44 (giờ máy) | Windows-11-10.0.26300-SP0 | Python 3.14.0
+Agent thật, dữ liệu ở thư mục tạm; script đóng vai Tray UI (idle=0); đổi giờ bằng Set-Date.
+Server giả gửi header Date theo giờ thật (đóng vai máy chủ ở máy khác), nhịp tim 60 giây.
+
+bắt đầu              giờ máy 2026-12-28T10:54:31 | giờ thật 2026-12-28T10:54:31 | used_sec 0 -> 20 | hạn mức 3600
+lùi 3 giờ            giờ máy 2026-12-28T07:55:23 | giờ thật 2026-12-28T10:55:23 | used_sec 20 -> 72 | hạn mức 3600
+lùi về hôm qua       giờ máy 2026-12-27T10:55:36 | giờ thật 2026-12-28T10:55:36 | used_sec 72 -> 84 | hạn mức 3600
+tiến sang ngày mai   giờ máy 2026-12-28T10:55:38 | giờ thật 2026-12-28T10:55:51 | used_sec 85 -> 99 | hạn mức 3600
+nhật ký agent: 2026-12-28 07:55:09,709 agent WARNING Đồng hồ Windows lệch -10800 giây so với server -> tính quota và lịch theo giờ server
+
+ĐÚNG NHƯ THIẾT KẾ: Lùi 3 giờ: vẫn đếm tiếp, không về 0
+ĐÚNG NHƯ THIẾT KẾ: Lùi về hôm qua: không về 0
+ĐÚNG NHƯ THIẾT KẾ: Tiến sang ngày mai: không về 0, vì agent tính ngày theo giờ server
+ĐÚNG NHƯ THIẾT KẾ: Hạn mức không đổi ở cả 4 bước
+ĐÚNG NHƯ THIẾT KẾ: Nhịp tim phát hiện lệch quá 5 phút và ghi cảnh báo
+Trả giờ máy: lệch -0.9 giây so với giờ thật

@@ -16,7 +16,7 @@ tray_ui.py (quyền user của trẻ) ─ biểu tượng khay + popup HTML/CSS
 | `agent_service.py` | Windows Service: heartbeat, áp policy, đếm giờ, quét app, API nội bộ cho Tray | HTTP(S)/TCP, loopback |
 | `dns_proxy.py` | Chặn miền (cả miền con), SafeSearch bằng CNAME, ghi log mọi truy vấn, chuyển tiếp miền hợp lệ | DNS/UDP 53 |
 | `app_monitor.py` | Liệt kê tiến trình (psutil), SHA-256 file exe, đóng app bị chặn | không |
-| `quota_manager.py` | Đếm giờ bằng `time.monotonic()`, nhắc 10/5/1 phút, ân hạn 60 giây, lịch 7×48 | không |
+| `quota_manager.py` | Đếm giờ bằng `time.monotonic()`, ngày và lịch 7×48 theo giờ server (`ServerClock`), nhắc 10/5/1 phút, ân hạn 60 giây | không |
 | `local_cache.py` | SQLite: policy đã lưu, hàng đợi event (event_id không trùng), log DNS; tự xóa sau 90 ngày | không |
 | `offline_handler.py` | Gọi server, biết đang online/offline, gửi bù event theo lô 100 (chống trùng bằng `event_id`) | HTTP(S)/TCP |
 | `websocket_client.py` | Nhận lệnh khẩn (khóa ngay, cộng giờ), trả lời processing/applied/failed, tự kết nối lại | WebSocket/TCP |
@@ -119,7 +119,8 @@ cd agent
 python -m pytest -v
 ```
 
-- `test_rules.py` (19 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn, idle, máy ngủ, lùi đồng hồ, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
+- `test_rules.py` (20 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn, idle, máy ngủ, lùi đồng hồ, lùi về cuối tuần, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
+- `test_server_clock.py` (6 test): quota theo ngày của server khi giờ Windows nhanh/chậm 1 ngày, không theo múi giờ Windows, cảnh báo 1 lần khi lệch quá 5 phút, bỏ qua header `Date` sai dạng.
 - `test_offline_handler.py` (4 test): gửi sự kiện theo lô, 1 sự kiện sai (422) không làm kẹt hàng đợi, mất mạng vẫn giữ hàng đợi.
 - `test_tls.py` (6 test): chỉ tin CA của nhóm; từ chối chứng chỉ do CA lạ ký, sai IP, hết hạn; server giả không nhận được mã ghép đôi hay token.
 - `test_private_data.py` (4 test): bản cũ chuyển `agent_cache.db` vào `private\` mà không mất token; `wipe_data` xóa cả `agent.log` và log các ngày trước; Tray UI tắt thì không ghi trang web / app trẻ dùng nhưng vẫn chặn và báo `blocked_app`.
@@ -135,7 +136,7 @@ python -m pytest -v
 | `python measure_resources.py` | CPU, RAM của agent lúc rảnh và lúc có tải DNS (60 + 60 mẫu) | ~2 phút |
 | `python measure_quota_accuracy.py [số phút]` | Sai số đếm giờ (F1: không quá ±30 giây/giờ): agent thật đếm, so với đồng hồ của script mỗi phút; script giữ máy không ngủ | 60 phút |
 | `python measure_f2.py` | F2: chặn được bao nhiêu trong tập 50 miền (đề: ≥ 95%), có chặn nhầm miền nào trong 20 miền giáo dục không (đề: 0); hỏi qua proxy của agent và hỏi thẳng 8.8.8.8 để biết miền có tồn tại | ~1 phút |
-| `python measure_clock.py` (PowerShell "Run as administrator") | M6: đổi giờ Windows lùi 3 giờ, về hôm qua, sang ngày mai trong lúc agent đếm giờ; cuối cùng tự trả giờ máy về đúng | ~2 phút |
+| `python measure_clock.py` (PowerShell "Run as administrator") | M6: đổi giờ Windows lùi 3 giờ, về hôm qua, sang ngày mai trong lúc agent đếm giờ, có server giả gửi giờ thật; cuối cùng tự trả giờ máy về đúng | ~1,5 phút |
 | `python measure_with_server.py <thư mục server>` | Chạy server của Trình + agent thật trên máy này: độ trễ `lock_now`, `add_time`, policy (30 mẫu mỗi loại), `wipe_data`; M5: tắt server 20 giây, tắt agent đột ngột | ~35 phút |
 
 `measure_with_server.py` cần các gói của server (`pip install -r requirements.txt` trong thư mục server, có `websockets` cho WebSocket). Server chạy `http://127.0.0.1` nên số đo không gồm độ trễ mạng LAN và TLS.
@@ -378,7 +379,7 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Không chạy chế độ ẩn: Tray UI không hỏi trạng thái quá 15 giây (trẻ tắt nó, hoặc chạy `console` mà không mở Tray UI) thì agent **ngừng ghi** hoạt động (`dns_log`, `domain_query`, `app_start`/`app_stop`) tới khi biểu tượng hiện lại. Việc chặn vẫn giữ (DNS vẫn chặn, app bị chặn vẫn bị đóng, `blocked_*` vẫn gửi bố mẹ, giờ vẫn đếm) để tắt Tray UI không thành cách thoát luật.
 - Khóa máy do Tray UI gọi `LockWorkStation`. Trẻ tắt Tray UI thì service (SYSTEM) mở lại nó, tối đa 1 lần / 30 giây, bằng `CreateProcessAsUser` với quyền của người đang dùng máy. Nếu lúc đó máy đang khóa, service khóa Windows (`rundll32 user32.dll,LockWorkStation`) 10 giây/lần tới khi Tray UI chạy lại. Agent nhận ra Tray UI bị tắt chậm nhất 15 giây (`UI_TIMEOUT`). Đã kiểm bằng `test_tray_guard.py` và chạy `CreateProcessAsUser` bằng token của chính người dùng; chưa thử khi chạy thật dạng service (SYSTEM). Chạy `console` thì không tự khóa, để không khóa máy lúc lập trình hay chạy script đo.
 - Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ (chỉ dựa vào idle).
-- Chỉnh đồng hồ **tiến** 1 ngày sẽ được quota mới (lùi thì không). Đổi giờ Windows cần quyền Administrators nên trẻ (tài khoản thường) không tự làm được; muốn chặn hẳn thì phải đối chiếu giờ server.
+- Quota và lịch theo giờ server (header `Date`, mỗi heartbeat), nên đổi giờ Windows không được thêm giờ. Riêng lúc máy khởi động mà chưa nối được server thì agent dùng giờ Windows, chỉnh **tiến** 1 ngày vẫn được quota mới. Đổi giờ Windows cần quyền Administrators; đổi trong BIOS thì không, nên đặt mật khẩu BIOS. Header `Date` không có chữ ký: chạy `http://` thì máy khác trong LAN sửa được.
 - DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được khi trẻ tự đổi DNS (cần quyền admin).
 - DoH, proxy, VPN (M3 mục 2, 4): agent luôn chặn 46 tên miền trong mục `bypass` của `blocked_domains.json` (máy chủ DoH, tên miền báo Firefox tắt DoH `use-application-dns.net`, web proxy, trang VPN); mục này nằm ngoài 6 nhóm. Chính sách `DnsOverHttpsMode=off` (mục 5) tắt DoH trong Chrome, Edge và Firefox. Vẫn còn lọt: trình duyệt hay ứng dụng khác dùng DoH bằng địa chỉ IP, web proxy và VPN chưa có trong danh sách, VPN đã cài sẵn nối bằng địa chỉ IP, và proxy tự phân giải tên miền ở phía nó. Muốn chặn theo IP thì cần tường lửa (WFP), hiện chưa làm. Các lệnh `reg add` chưa chạy thử trên máy thật.
 - Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry, nên ai đọc được khóa thì tự ký được policy giả. Nên đổi sang chữ ký khóa công khai (Ed25519).

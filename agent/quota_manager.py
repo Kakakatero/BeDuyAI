@@ -10,18 +10,44 @@ Vì sao dùng time.monotonic() mà không dùng giờ hệ thống?
   - Giờ hệ thống (đồng hồ góc màn hình) trẻ có thể chỉnh lùi/tiến.
   - monotonic() giống đồng hồ bấm giờ: chỉ tăng, đổi giờ hệ thống không ảnh hưởng.
   -> Dùng monotonic để ĐO KHOẢNG thời gian đã dùng.
-  -> Chỉ dùng giờ hệ thống để biết "hôm nay ngày nào, thứ mấy" (chọn hạn mức
-     ngày thường/cuối tuần và tra lịch).
+  -> Cần biết "hôm nay ngày nào, thứ mấy" (chọn hạn mức ngày thường/cuối tuần, tra lịch)
+     thì lấy giờ server, xem ServerClock. Chưa nối được server mới dùng giờ hệ thống.
 """
 
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta, timezone
 
 WARN_AT = (600, 300, 60)  # nhắc khi còn 10 phút, 5 phút, 1 phút (đơn vị giây)
 GRACE_SEC = 60            # hết quota -> ân hạn 60 giây rồi mới khóa
 MAX_STEP = 5              # mỗi lần tick cộng tối đa 5 giây: máy ngủ/treo không bị tính oan
 SAVE_EVERY = 30           # lưu bộ đếm xuống SQLite mỗi 30 giây: mất điện chỉ mất tối đa 30 giây
+# Múi giờ Việt Nam cố định, giống REPORT_TZ của server. Không theo múi giờ Windows: tài khoản thường
+# cũng đổi được múi giờ, đặt sang UTC+14 là ngày mới tới sớm 7 tiếng.
+VN_TZ = timezone(timedelta(hours=7))
+
+
+class ServerClock:
+    """Giờ dùng cho quota và lịch: giờ server lần nối gần nhất + thời gian monotonic đã trôi qua.
+
+    Đổi giờ Windows không ảnh hưởng, vì monotonic không chạy theo giờ hệ thống.
+    Từ lúc khởi động chưa nối được server lần nào thì đành dùng giờ hệ thống.
+    mono: chỉ truyền vào khi viết test.
+    """
+
+    def __init__(self):
+        self._anchor = None  # (giờ UTC của server, monotonic lúc nhận)
+
+    def sync(self, server_utc, mono=None):
+        self._anchor = (server_utc, time.monotonic() if mono is None else mono)
+
+    def now(self, mono=None):
+        anchor = self._anchor  # đọc 1 lần: luồng heartbeat có thể thay mốc bất cứ lúc nào
+        if anchor is None:
+            utc = datetime.now(timezone.utc)
+        else:
+            utc = anchor[0] + timedelta(seconds=(time.monotonic() if mono is None else mono) - anchor[1])
+        return utc.astimezone(VN_TZ).replace(tzinfo=None)
 
 
 def in_schedule(policy, now):
@@ -57,13 +83,13 @@ class QuotaManager:
         """Gọi mỗi giây. Trả về danh sách sự kiện mới dạng (type, subject, duration_sec).
 
         active = trẻ đang thật sự dùng máy (không idle quá 5 phút).
-        now, mono: chỉ truyền vào khi viết test, bình thường để None.
+        now: giờ Việt Nam (agent truyền ServerClock.now()). mono: chỉ truyền vào khi viết test.
         """
         with self._lock:
             return self._tick(policy, active, now, mono)
 
     def _tick(self, policy, active, now, mono):
-        now = now or datetime.now()
+        now = now or ServerClock().now()
         mono = time.monotonic() if mono is None else mono
         # Thời gian thật đã trôi qua kể từ lần tick trước (không âm, không quá MAX_STEP)
         step = 0.0 if self._last_mono is None else min(max(mono - self._last_mono, 0.0), MAX_STEP)
@@ -76,7 +102,9 @@ class QuotaManager:
             self.bonus, self.parent_lock = 0, False  # giờ thêm và lệnh khóa của bố mẹ chỉ có hiệu lực trong ngày
 
         quota = policy["quota_minutes"]
-        self.limit = (quota["weekend"] if now.weekday() >= 5 else quota["weekday"]) * 60 + self.bonus
+        # Thứ của ngày ĐANG ĐẾM, không phải của `now`: lùi đồng hồ từ thứ 2 về Chủ nhật không được hạn mức cuối tuần
+        weekend = date.fromisoformat(self.day).weekday() >= 5
+        self.limit = quota["weekend" if weekend else "weekday"] * 60 + self.bonus
         old_state = self.state
         events = []
 

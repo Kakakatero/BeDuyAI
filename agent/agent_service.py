@@ -33,7 +33,8 @@ import sys
 import threading
 import time
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import TimedRotatingFileHandler
 from pathlib import Path
@@ -54,7 +55,7 @@ from app_monitor import AppMonitor  # noqa: E402
 from dns_proxy import DnsProxy, build_rules, second_level  # noqa: E402
 from local_cache import LocalCache  # noqa: E402
 from offline_handler import SERVER_ERRORS, NotPairedError, OfflineHandler  # noqa: E402
-from quota_manager import QuotaManager, in_schedule  # noqa: E402
+from quota_manager import QuotaManager, ServerClock, in_schedule  # noqa: E402
 from websocket_client import WsClient, ws_url  # noqa: E402
 
 log = logging.getLogger("agent")
@@ -65,6 +66,7 @@ APP_SCAN_SEC = 2        # quét tiến trình mỗi 2 giây
 PRUNE_SEC = 3600        # mỗi giờ xóa dữ liệu cũ 1 lần
 KEEP_DAYS = 90          # đề F3: lưu hoạt động 90 ngày rồi tự xóa
 QUERY_REPEAT = 600      # 1 trang web hỏi DNS hàng chục lần -> mỗi tên miền chỉ ghi domain_query 1 lần / 10 phút
+CLOCK_WARN_SEC = 300    # đồng hồ Windows lệch giờ server quá 5 phút -> cảnh báo (đề M6)
 REQUEST_REPEAT = 300    # trẻ bấm "Xin thêm giờ" liên tục -> chỉ gửi 1 yêu cầu / 5 phút
 TRAY_RESTART_SEC = 30   # Tray UI bị tắt -> service mở lại, tối đa 1 lần / 30 giây (Tray UI cần vài giây để khởi động)
 OS_LOCK_REPEAT = 10     # đang khóa mà không có Tray UI -> khóa Windows, trẻ mở khóa thì 10 giây sau khóa lại
@@ -199,6 +201,8 @@ class Agent:
         # Có policy đã lưu thì dùng (kể cả khi mất mạng), chưa có thì dùng mặc định 6-11 tuổi
         self.policy = self.cache.get("policy") or self.config["default_policy"]
         self.quota = QuotaManager(self.cache)
+        self.clock = ServerClock()
+        self._clock_off = False  # đồng hồ Windows đang lệch quá ngưỡng (đã báo rồi thì không báo lại mỗi phút)
         self.dns = DnsProxy(self.config["dns_upstream"], self.config["dns_port"], self.on_domain_blocked)
         self.dns.set_rules(*build_rules(self.policy, self.categories, self.bypass["domains"]))
         self.apps = AppMonitor()
@@ -341,7 +345,7 @@ class Agent:
 
     def tick(self):
         old_state = self.quota.state
-        for event_type, subject, duration in self.quota.tick(self.policy, self.child_is_active()):
+        for event_type, subject, duration in self.quota.tick(self.policy, self.child_is_active(), self.clock.now()):
             self.add_event(event_type, subject, duration)
             if event_type == "quota_warning":
                 self.notify(f"Còn khoảng {round(duration / 60)} phút dùng máy hôm nay.")
@@ -373,6 +377,7 @@ class Agent:
             if self.link.online and not isinstance(e, NotPairedError):
                 log.warning("Heartbeat bị server từ chối: %s", e)
             return  # offline: offline_handler đã ghi log, tiếp tục dùng policy trong cache
+        self.check_clock()
         try:
             new_policy = check_new_policy(body, self.policy_key, self.policy.get("policy_version", 0))
         except ValueError as e:
@@ -391,11 +396,30 @@ class Agent:
         except SERVER_ERRORS as e:
             log.warning("Gửi sự kiện lỗi: %s -> vẫn giữ trong hàng đợi, lần sau gửi lại", e)
 
+    def check_clock(self):
+        """Đề M6: mỗi nhịp tim đối chiếu đồng hồ Windows với giờ server.
+
+        Giờ server lấy ở header "Date" của HTTP response (tầng 7), chính xác tới giây. Quota và lịch dùng
+        giờ này (ServerClock), nên trẻ đổi giờ Windows cũng không được thêm giờ.
+        Header Date không có chữ ký HMAC: chạy http:// thì máy khác trong LAN sửa được, chạy https:// thì không.
+        """
+        try:
+            server_utc = parsedate_to_datetime(self.link.server_date).replace(tzinfo=timezone.utc)  # HTTP luôn ghi giờ GMT
+        except (TypeError, ValueError):
+            return  # không có hoặc sai dạng -> giữ mốc cũ
+        self.clock.sync(server_utc)
+        skew = (datetime.now(timezone.utc) - server_utc).total_seconds()
+        off = abs(skew) > CLOCK_WARN_SEC
+        if off and not self._clock_off:
+            log.warning("Đồng hồ Windows lệch %+.0f giây so với server -> tính quota và lịch theo giờ server", skew)
+            self.notify(f"Đồng hồ máy đang lệch {round(abs(skew) / 60)} phút. Giờ dùng máy vẫn tính theo giờ máy chủ.")
+        self._clock_off = off
+
     def fetch_policy(self):
         """GET /agent/policy, kèm applied_version = phiên bản agent ĐANG áp dụng và số giây đã dùng hôm nay."""
         path = (f"/agent/policy?device_id={quote(self.config['device_id'])}"
                 f"&applied_version={self.policy.get('policy_version', 0)}")
-        # Đề mục 4.3: nhịp tim gửi kèm quota đã dùng. usage_day là ngày bộ đếm đang đếm (theo giờ máy này).
+        # Đề mục 4.3: nhịp tim gửi kèm quota đã dùng. usage_day là ngày bộ đếm đang đếm (giờ Việt Nam).
         if self.quota.day:
             path += f"&used_sec={int(self.quota.used)}&usage_day={self.quota.day}"
         return self.link.call("GET", path)
@@ -427,7 +451,7 @@ class Agent:
             self.add_event("override_granted", "add_time", minutes * 60)
             self.notify(f"Bố mẹ vừa cho thêm {minutes} phút.")
             detail = f"đã cộng {minutes} phút"
-            if not in_schedule(self.policy, datetime.now()):
+            if not in_schedule(self.policy, self.clock.now()):
                 detail += " nhưng đang ngoài khung giờ được dùng nên máy vẫn khóa"
         elif command.get("type") == "wipe_data":
             # Bố mẹ bấm "Xóa dữ liệu của con" trên web: server đã xóa phần của server, agent xóa bộ đệm trên máy

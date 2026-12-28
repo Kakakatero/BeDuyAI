@@ -101,4 +101,15 @@ Số liệu thực tế được đo trên máy thật (`Windows-11-10.0.26300-S
 
 * **Cơ chế chống lùi đồng hồ hệ thống:**
   * Bộ đếm thời gian sử dụng (`quota_manager.py`) dựa trên **đồng hồ đơn điệu (*monotonic clock* — `time.monotonic()`)** của hệ điều hành thay vì `time.time()` (wall-clock), nên việc trẻ chỉnh lùi giờ hệ thống Windows không làm tăng ngược lại thời gian đã dùng.
-  * Mỗi lần Agent gọi nhịp tim `GET /agent/policy` (hoặc đồng bộ với Server), Agent có thể đối chiếu mốc thời gian chuẩn từ Server; nếu phát hiện độ lệch bất thường vượt ngưỡng cảnh báo, Agent ghi nhận sự kiện bất thường và không cấp thêm hạn mức.
+  * Mỗi 60 giây, Agent đọc giờ máy chủ ở header `Date` của HTTP response khi gọi `GET /agent/policy`. Ngày, thứ và ô lịch 7×48 tính từ mốc này cộng với thời gian monotonic đã trôi qua, theo UTC+7. Giờ Windows chỉ dùng khi Agent vừa khởi động và chưa nối được máy chủ.
+  * **Ngưỡng cảnh báo:** giờ Windows lệch giờ máy chủ quá 5 phút thì Agent ghi cảnh báo vào log và báo cho trẻ trên Tray UI.
+
+* **Kết quả đo ngày 28/12** (`measure_clock.py`, Agent thật, đổi giờ Windows bằng `Set-Date`, máy chủ giả gửi giờ thật):
+
+| Thay đổi giờ Windows | Bộ đếm (giây) | Hạn mức | Kết luận |
+|---|---|---|---|
+| Lùi 3 giờ, dùng 50 giây | 20 → 72 | 60 phút | Vẫn đếm tiếp; Agent cảnh báo lệch -10800 giây |
+| Lùi về hôm qua (Chủ nhật), dùng 10 giây | 72 → 84 | 60 phút | Không về 0, không được hạn mức cuối tuần |
+| Tiến sang ngày mai (khoảng 3 giây, sau đó Windows tự chỉnh lại) | 85 → 99 | 60 phút | Không về 0, không được hạn mức mới |
+
+* **Hạn chế:** khởi động máy khi không có mạng thì Agent phải tin giờ Windows. Header `Date` không có chữ ký HMAC, nên cần HTTPS để máy khác trong LAN không sửa được. Chi tiết: `docs/measurements/M6_dong_ho.md`.

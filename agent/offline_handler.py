@@ -70,6 +70,7 @@ class OfflineHandler:
         self.device_id = device_id
         self.ssl_context = ssl_context
         self.online = False
+        self.server_date = None    # header Date của lần trả lời gần nhất, để đối chiếu giờ (đề M6)
         self.offline_since = None  # thời điểm (monotonic) bắt đầu mất kết nối, để ghi log
         self._unpaired_logged = False
 
@@ -145,6 +146,7 @@ class OfflineHandler:
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT, context=self.ssl_context) as response:
                 raw = response.read()
+                self.server_date = response.headers.get("Date")  # vd "Mon, 28 Dec 2026 03:50:00 GMT", server web nào cũng gửi
         except urllib.error.HTTPError:
             self._set_online(True, None)  # server có trả lời (vd 401, 500) -> TCP vẫn thông
             raise

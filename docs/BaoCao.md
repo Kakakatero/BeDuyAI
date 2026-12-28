@@ -133,7 +133,7 @@ Hình 3.2 là popup con thấy khi bấm vào biểu tượng: số phút còn l
 
 Đồng hồ ở góc màn hình có thể bị chỉnh, nên agent đo thời gian bằng đồng hồ đơn điệu (monotonic clock). Loại đồng hồ này giống đồng hồ bấm giờ: chỉ tăng, và không đổi khi ai đó sửa giờ Windows. Mỗi giây agent cộng khoảng thời gian vừa trôi qua vào bộ đếm, tối đa 5 giây một lần, nhờ vậy lúc máy ngủ không bị tính.
 
-Giờ Windows chỉ dùng để biết hôm nay là ngày nào, thứ mấy và đang ở ô nào của lịch 7×48. Bộ đếm về 0 khi ngày tiến lên. Lùi đồng hồ về hôm qua thì bộ đếm giữ nguyên.
+Hôm nay là ngày nào, thứ mấy và đang ở ô nào của lịch 7×48 thì agent lấy theo giờ máy chủ. Mỗi nhịp tim 60 giây, agent đọc header `Date` trong phản hồi HTTP làm mốc rồi tính tiếp bằng đồng hồ đơn điệu. Giờ Windows lệch quá 5 phút thì agent ghi cảnh báo và báo cho con. Bộ đếm về 0 khi sang ngày mới theo giờ máy chủ, nên chỉnh đồng hồ Windows tới hay lùi đều không được thêm giờ. Riêng lúc máy khởi động mà chưa có mạng, agent phải tạm dùng giờ Windows.
 
 Con không chạm chuột hay bàn phím từ 5 phút trở lên thì agent ngừng cộng giờ. Năm phút đầu vẫn bị tính, vì phải hết khoảng đó agent mới kết luận con đã rời máy. Bộ đếm được lưu xuống SQLite mỗi 30 giây nên khởi động lại máy không được thêm giờ.
 
@@ -216,7 +216,7 @@ Nhóm phân tích theo STRIDE, cách chia mối đe dọa thành sáu loại. B�
 
 Con dùng máy hằng ngày nên có nhiều cơ hội vượt chặn nhất. Biện pháp nền là cho con dùng tài khoản Windows thường, loại tài khoản không đổi được giờ máy và DNS của card mạng. Nhóm đã thử một số cách vượt (phụ lục M3, M6):
 
-- Lùi đồng hồ 3 giờ: bộ đếm vẫn tăng, từ 63 lên 98 giây.
+- Lùi đồng hồ 3 giờ: bộ đếm vẫn tăng, từ 20 lên 72 giây. Chỉnh sang ngày mai: bộ đếm không về 0, từ 85 lên 99 giây.
 - Đổi tên ứng dụng bị chặn: agent nhận ra bằng SHA-256 và đóng.
 - Sửa file `hosts`: vượt được trên máy thử, vì máy này cho mọi tài khoản ghi file đó. Phải trả quyền về mặc định trước khi dùng.
 - Hỏi tên miền qua DNS-over-HTTPS: vượt được ngày 05/12. Nhóm đã thêm danh sách chặn các máy chủ này nhưng chưa thử lại trên trình duyệt.

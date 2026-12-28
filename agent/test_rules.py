@@ -101,6 +101,13 @@ def test_clock_rollback_does_not_reset_quota(cache):
     assert quota.used <= 1  # đếm lại từ 0 (cộng 1 giây của chính tick này)
 
 
+def test_clock_rollback_to_weekend_keeps_weekday_limit(cache):
+    quota = QuotaManager(cache)
+    use_for(quota, 100, now=MONDAY)
+    quota.tick(POLICY, now=datetime(2026, 11, 22, 10, 0), mono=200)  # thứ 2 lùi về Chủ nhật
+    assert quota.limit == 60 * 60  # hạn mức của ngày đang đếm (thứ 2), không phải 120 phút cuối tuần
+
+
 def test_restart_keeps_used_time(cache):
     quota = QuotaManager(cache)
     use_for(quota, 100)
