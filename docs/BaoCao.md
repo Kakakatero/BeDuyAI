@@ -113,7 +113,7 @@ Agent là phần chạy trên máy của con, viết bằng Python, nằm trong 
 
 Agent gồm hai chương trình. `agent_service.py` là một Windows Service, tức chương trình Windows tự chạy nền khi bật máy. Nó chạy bằng SYSTEM, tài khoản có quyền cao nhất trên máy, nên theo phân quyền mặc định của Windows thì tài khoản thường của con không tắt được. `tray_ui.py` là biểu tượng ông mặt trời ở khay hệ thống, chạy trong phiên đăng nhập của con với quyền của con.
 
-Nhóm tách làm hai vì Windows đặt mọi service ở phiên 0, một phiên không có màn hình cho người dùng. Service không hiện được biểu tượng hay thông báo, cũng không biết con có đang chạm chuột, bàn phím không. Tray UI làm được những việc đó, nhưng con tắt được nó. Vì vậy service giữ việc chặn và đếm giờ, còn Tray UI lo phần hiển thị và khóa màn hình.
+Nhóm tách làm hai vì Windows đặt mọi service ở phiên 0, một phiên không có màn hình cho người dùng. Trong bản hiện tại, service lấy thời gian không chạm chuột, bàn phím từ Tray UI trong phiên của con. Con tắt được Tray UI, nên service giữ việc chặn và đếm giờ, còn Tray UI lo phần hiển thị và khóa màn hình. Phần cài service SYSTEM và chạy bằng tài khoản trẻ riêng còn chờ thử thực tế (mục 5.4).
 
 Hai chương trình nói chuyện với nhau bằng HTTP tại `127.0.0.1:47800`. Đây là địa chỉ loopback: gói tin quay lại ngay trong máy, không ra card mạng, nên máy khác trong LAN không gọi vào được. Cứ 2 giây, Tray UI gửi `GET /status` kèm số giây con không chạm máy và nhận về trạng thái, thời gian còn lại, thông báo mới. Khi con bấm "Xin thêm giờ", nó gửi `POST /unlock-request`.
 
@@ -123,7 +123,7 @@ Nếu Tray UI im lặng quá 15 giây, service coi như nó đã bị tắt và 
 
 - Ngừng ghi trang web và ứng dụng con dùng, vì đề không cho phép theo dõi ẩn.
 - Vẫn chặn và vẫn đếm giờ, để tắt biểu tượng không thành cách thoát quy tắc.
-- Mở lại Tray UI. Nếu máy đang ở trạng thái khóa thì khóa luôn Windows.
+- Yêu cầu mở lại Tray UI. Nếu máy đang ở trạng thái khóa thì gọi lệnh khóa Windows. Nhóm mới kiểm tra nhánh xử lý này bằng test, chưa xác nhận hoạt động dưới service SYSTEM.
 
 Hình 3.2 là popup con thấy khi bấm vào biểu tượng: số phút còn lại, thời gian đã dùng, trang hoặc ứng dụng vừa bị chặn kèm lý do, và tình trạng kết nối máy chủ.
 
@@ -135,7 +135,7 @@ Hình 3.2 là popup con thấy khi bấm vào biểu tượng: số phút còn l
 
 Hôm nay là ngày nào, thứ mấy và đang ở ô nào của lịch 7×48 thì agent lấy theo giờ máy chủ. Mỗi nhịp tim 60 giây, agent đọc header `Date` trong phản hồi HTTP làm mốc rồi tính tiếp bằng đồng hồ đơn điệu. Giờ Windows lệch quá 5 phút thì agent ghi cảnh báo và báo cho con. Bộ đếm về 0 khi sang ngày mới theo giờ máy chủ, nên chỉnh đồng hồ Windows tới hay lùi đều không được thêm giờ. Riêng lúc máy khởi động mà chưa có mạng, agent phải tạm dùng giờ Windows.
 
-Con không chạm chuột hay bàn phím từ 5 phút trở lên thì agent ngừng cộng giờ. Năm phút đầu vẫn bị tính, vì phải hết khoảng đó agent mới kết luận con đã rời máy. Bộ đếm được lưu xuống SQLite mỗi 30 giây nên khởi động lại máy không được thêm giờ.
+Con không chạm chuột hay bàn phím từ 5 phút trở lên thì agent ngừng cộng giờ. Năm phút đầu vẫn bị tính, vì phải hết khoảng đó agent mới kết luận con đã rời máy. Bộ đếm được lưu xuống SQLite mỗi 30 giây và khi agent dừng bình thường. Nếu tiến trình bị tắt đột ngột, phần thời gian sau lần lưu gần nhất có thể mất; phép thử M5 chưa đo riêng phần này.
 
 | Tình huống | Agent làm gì |
 |---|---|
@@ -246,15 +246,58 @@ Phần mềm không biết người ngồi trước máy là trẻ em hay ngư�
 *[Hoàn thiện sau khi chốt ảnh chụp `pytest` — Hình 5.1 và 5.2]*
 
 ### 5.2. Nghiệm thu quản lý giờ và lọc nội dung *(Trí viết — 2 trang)*
-*[Trí bổ sung nội dung]*
+
+Nhóm dùng agent thật trên Windows 11, Python 3.14.0 để đo F1 và F2. Script hỏi trạng thái qua HTTP loopback hoặc gửi truy vấn DNS tới cổng thử của proxy. Các kết quả dưới đây lấy từ CSV/TXT trong `docs/measurements/`; chưa thay cho nghiệm thu Windows Service bằng tài khoản trẻ riêng.
+
+#### 5.2.1. Quản lý thời gian (F1)
+
+Lần đo ngày 04/12 chạy agent liên tục khoảng một giờ, chưa ghép đôi máy chủ, đặt hạn mức đủ lớn để không khóa giữa chừng. Script báo `idle=0` qua API nội bộ, rồi so `used_sec` với `time.perf_counter()`. Agent đếm 3602 giây trong 3602,1 giây đo, lệch -0,1 giây/giờ, nằm trong yêu cầu ±30 giây/giờ. Vì `used_sec` là số nguyên, từng lần đọc có thể lệch do làm tròn. Nguồn: [kết quả F1](measurements/f1_quota_20261204-152945.txt) và [CSV](measurements/f1_quota_20261204-152945.csv).
+
+| Tiêu chí | Cách kiểm tra và kết quả | Mức kết luận |
+|---|---|---|
+| Sai số đếm giờ ≤ ±30 giây/giờ | Đo liên tục như trên, sai số -0,1 giây/giờ | Đạt trong điều kiện đo |
+| Hạn mức ngày thường/cuối tuần, lịch 7×48 | `test_rules.py` kiểm tra chọn hạn mức và khóa khi ngoài lịch | Qua test tự động; cần thử trên tài khoản trẻ |
+| Nhắc 10/5/1 phút, ân hạn 60 giây | Test kiểm tra sự kiện nhắc và chuyển từ `grace` sang `locked` | Qua test logic; chưa nghiệm thu thông báo và khóa màn hình thật |
+| Không tính khi rảnh tay hoặc máy ngủ | Test kiểm tra tín hiệu idle và bước đồng hồ bị gián đoạn | Qua test logic; cần thử bằng thao tác thật của trẻ |
+| Chống đổi giờ Windows sau khi nối máy chủ | Đo M6 ngày 28/12: lùi 3 giờ, bộ đếm 20 → 72 giây; lùi về hôm qua, 72 → 84 giây; tiến sang ngày mai, 85 → 99 giây. Hạn mức giữ 60 phút | Đạt trong phép thử có máy chủ giả gửi giờ thật |
+| Giữ bộ đếm khi khởi động lại | `test_restart_keeps_used_time` kiểm tra đọc lại giá trị đã lưu | Qua test; chưa đo phần thời gian mất khi tiến trình bị tắt đột ngột |
+
+Một lượt F1 khác cùng ngày đếm 3209 giây trong khoảng 3602 giây, file tổng hợp ghi không đạt. Ghi chú kèm số đo xác nhận máy ngủ giữa chừng, trong khi đồng hồ chuẩn của script vẫn chạy. Nhóm giữ lại [lượt bị gián đoạn](measurements/f1_quota_20261204-203644.txt) và loại khỏi kết luận sai số khi máy hoạt động liên tục.
+
+Số đo đổi giờ có tại [M6 ngày 28/12](measurements/m6_clock_20261228-105544.txt). Bước tiến sang ngày mai chỉ kéo dài khoảng 3 giây trước khi Windows tự chỉnh lại, theo ghi chú trong [M6 chi tiết](measurements/M6_dong_ho.md). Kết quả này chưa xác nhận trường hợp khởi động agent khi mất mạng và chưa có mốc giờ máy chủ.
+
+#### 5.2.2. Lọc website và ứng dụng (F2)
+
+Nhóm đo lại DNS ngày 28/12 sau khi thay danh sách người lớn bằng miền mô phỏng. Tập thử có 50 miền cần chặn, gồm cả miền con, và 20 miền giáo dục đối chứng. Script gửi truy vấn DNS qua UDP tới proxy, đối chiếu mã trả lời với hành động `block` của agent để tránh tính miền vốn không tồn tại là chặn thành công.
+
+| Tiêu chí | Kết quả hoặc bằng chứng | Mức kết luận |
+|---|---|---|
+| Chặn ≥ 95% tập thử | Chặn 48/50 miền, đạt 96%; còn lọt `agar.io`, `slither.io` | Đạt trên tập tự soạn |
+| Tách miền mô phỏng khỏi miền thật | Có 7 miền `.example`; chỉ tính miền thật là 41/43, đạt 95,3% | Chưa kiểm chứng trang người lớn thật |
+| Không chặn nhầm miền giáo dục | Chặn nhầm 0/20 | Đạt trên tập đối chứng |
+| Chặn cả miền con | Tập đo có `www.facebook.com`, `m.facebook.com`; test kiểm tra tra cứu hậu tố | Có bằng chứng ở mức DNS |
+| Danh sách đủ 6 nhóm, ≥ 200 mục | File đo ghi 232 mục trong 6 nhóm; nhóm người lớn là miền mô phỏng | Đủ số mục; còn chờ chốt ánh xạ nhóm theo đề |
+| Nhận ứng dụng đổi tên bằng SHA-256 | M3 dùng PING.EXE chép thành `hoc_bai_m3.exe`; AppMonitor đóng tiến trình thật, khớp SHA-256. Lần quét đầu mất 6,37 giây | Đạt ở phép thử thành phần; chưa kết luận chu kỳ đóng app của service |
+| SafeSearch và thông báo lý do | Có mã xử lý cho Google, YouTube, Bing; tập miền giáo dục lần đo này không đi qua SafeSearch | Chưa nghiệm thu tìm kiếm và thông báo trên trình duyệt, Tray UI thật |
+
+Nguồn: [F2 tổng hợp](measurements/f2_block_20261228-101355.txt), [F2 CSV](measurements/f2_block_20261228-101355.csv) và [M3 ứng dụng đổi tên](measurements/m3/20261205-164659/results.json). Tập F2 do Trí và AI soạn, chưa có tập thử chính thức của đề để đối chiếu. Nhóm chưa dùng các kết quả này để kết luận mọi đường truy cập web đều bị chặn; DoH, proxy và các đường vòng đã ghi ở M3 và mục 5.4.
 
 ### 5.3. Nghiệm thu báo cáo và điều khiển từ xa *(Duy viết — 1 trang)*
 *[Hoàn thiện bảng tiêu chí / cách thử / kết quả đo / đạt hay chưa sau buổi demo 28/12]*
 
 ### 5.4. Hạn chế và hướng phát triển *(Trí viết — 1 trang; Trình và Duy góp ý)*
-- Con có thể giả làm Tray UI để không bị đếm giờ và không bị khóa màn hình (mục 4.2). Service đang dựa vào Tray UI để biết con có chạm máy không và để khóa màn hình, trong khi Tray UI chạy bằng tài khoản của con. Chặn website và ứng dụng không bị ảnh hưởng vì nằm trong service. Hướng sửa: service tự khóa Windows và tự kiểm tra việc con có đang dùng máy.
 
-*[Các hạn chế còn lại: Trí, Trình, Duy chốt sau buổi demo 28/12]*
+Các hạn chế dưới đây được ghi nhận từ số đo, phép thử thành phần và phần mã nguồn hiện có. Hướng sửa chưa được tính là chức năng hoàn thành.
+
+- Con có thể giả làm Tray UI để ngừng đếm giờ và tránh nhánh khóa máy. Phép mô phỏng ngày 28/12 cho thấy khi Tray giả báo rảnh tay thì bộ đếm không tăng; ở trạng thái `locked`, agent không gọi khóa hay mở lại Tray. Phần chặn DNS và ứng dụng nằm riêng trong service. Hướng sửa là service tự xác định việc dùng máy và thực hiện khóa trong phiên người dùng, giảm phụ thuộc vào thông tin do Tray UI gửi. Chưa vá.
+- DNS proxy chỉ xử lý DNS qua UDP. Phép thử M3 đã đi vòng bằng API DoH và proxy CONNECT; truy cập bằng IP mới xác nhận tới máy chủ, chưa chứng minh mở được trang HTTPS. Chưa thử DoT hoặc VPN thật. Hướng bổ sung là kiểm tra chính sách tắt DoH của trình duyệt và nghiên cứu lọc kết nối bằng WFP. Chưa triển khai WFP.
+- Danh sách 6 nhóm có đủ số mục nhưng còn chờ cả nhóm chốt ánh xạ theo đề. Nhóm người lớn chỉ dùng miền mô phỏng; F2 chưa kiểm chứng nội dung người lớn thật. Cần dùng tập thử được thống nhất và đo lại sau khi cập nhật danh sách.
+- Chống đổi giờ còn phụ thuộc mốc giờ máy chủ. Khi agent vừa khởi động mà chưa nối được máy chủ, nó dùng giờ Windows; `ts` của sự kiện cũng còn theo giờ máy. Bộ đếm lưu định kỳ nên có thể mất phần chưa lưu khi bị tắt đột ngột. Cần thử thêm các trường hợp này trước khi kết luận chống khởi động lại để lấy thêm giờ.
+- Việc giữ luật khi mất máy chủ mới được thử bằng cách tắt tiến trình máy chủ trên cùng máy. M4 chỉ đo tới lúc agent đổi trạng thái, M5 khởi động lại agent bằng script. Chưa đo qua Wi-Fi, HTTPS/WSS với máy Trình, chưa đo thời điểm khóa màn hình thật và chưa thử SCM tự phục hồi service.
+- M3 phát hiện tài khoản không nâng quyền ghi được file `hosts` và file agent trong thư mục thử trên ổ D:. Bản cài trong Program Files, ACL của thư mục dữ liệu và khả năng bảo vệ service cần thử bằng tài khoản trẻ riêng. Khóa HMAC dùng chung còn nằm trên máy trẻ; hướng sau là chữ ký khóa công khai để agent chỉ giữ khóa kiểm tra.
+- Báo cáo hoạt động còn tính cả ứng dụng chạy nền và truy vấn DNS nền. Sự kiện chưa gửi được giữ lại kể cả khi quá thời hạn lưu thông thường. Khi xóa dữ liệu lúc agent ngoại tuyến, còn nguy cơ heartbeat gửi sự kiện cũ trước khi nhận `wipe_data`; cần cùng Trình thử và chốt cách xử lý. Ngân sách theo nhóm ứng dụng và gỡ cài đặt bằng mật khẩu phụ huynh chưa làm.
+
+Trước khi nộp, nhóm cần chụp Hình 3.2, 3.3; thử F1, F2, F5 và M3 mục 5/6/7 bằng môi trường phù hợp; đo M4/M5 qua Wi-Fi và chốt cách xử lý khi mất biểu tượng khay. Checklist cùng vị trí ghi bằng chứng nằm trong [bàn giao phần Trí](TRI-BAN-GIAO.md). Những mục còn trống được giữ trạng thái chưa thử.
 
 ---
 

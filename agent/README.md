@@ -127,6 +127,10 @@ python -m pytest -v
 - `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
 - `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
 - `test_bypass.py` (16 test): tên miền DoH, proxy, VPN luôn bị chặn dù bố mẹ không bật nhóm nào; không chặn nhầm `www.google.com`, `classroom.google.com`, `cloudflare.com`; bố mẹ mở riêng 1 miền được; danh sách này không phải nhóm thứ 7.
+- `test_heartbeat_usage.py` (2 test): heartbeat có số giây đã dùng và ngày sử dụng khi có bộ đếm; bỏ các trường này khi chưa có số liệu.
+- `test_dns_ttl.py` (3 test): giới hạn TTL và xóa cache DNS khi nhận luật mới.
+
+Ngày 28/12 chạy lại đủ 71 test đều qua. Máy thử có thư mục `.pytest_cache` và thư mục tạm pytest cũ bị lỗi quyền, nên lần chạy dùng `-p no:cacheprovider --ignore=.pytest_cache` và `--basetemp` trỏ tới thư mục tạm mới. Không đổi ACL để chạy test. Lệnh và kết quả lưu trong [biên bản kiểm tra phần Trí](../docs/measurements/kiem-tra-tri-20261228.txt).
 
 Đo hiệu năng, độ chính xác và chịu lỗi (F1, F2, M4, M5, M6). Mỗi script ghi CSV thô + file `.txt` (điều kiện đo, bảng p50/p95) vào `docs/measurements/`; cách đo ghi ở đầu mỗi file:
 
@@ -253,7 +257,7 @@ Tài khoản của trẻ **không** được thuộc nhóm Administrators.
 
 Log: `C:\ProgramData\BeDuyAI\private\agent.log` (mỗi nửa đêm sang file mới, giữ 90 ngày; lệnh `wipe_data` xóa hết). Gỡ: `python agent_service.py stop` rồi `python agent_service.py remove`, xóa khóa Safe Mode: `reg delete "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\BeDuyAIAgent" /f`.
 
-## 6. Hợp đồng dữ liệu với server (đã chạy thử với server của Trình ngày 22/11)
+## 6. Hợp đồng dữ liệu với server (đã ghép đôi ngày 22/11, đo loopback ngày 04/12)
 
 Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đường `/policy`, `/events` (không có `/agent`) là của web bố mẹ, dùng cookie.
 
@@ -264,7 +268,7 @@ Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đư
 2. **`event_id`:** đồng ý không lưu thành trường thứ 8 của sự kiện. Nhưng `event_id` phải là mã của **từng sự kiện**, không phải của cả lô: lô gửi lại có thể khác lô cũ (đã thêm sự kiện mới) nên server phải nhận ra từng sự kiện đã lưu. Server hiện băm `device_id:event_id` thành `event_hash` là đúng ý này.
 3. **Lưu token ở đâu:** bảng `kv` trong `private\agent_cache.db` (khóa `device_tokens`; thư mục `private` trẻ không đọc được), đúng như Trình đề xuất. Mỗi lần refresh agent lưu **cả hai** token mới.
 4. **`child_id` = `null`:** chấp nhận tới khi server có tính năng gắn bé với thiết bị.
-5. **Lệnh khẩn dưới 5 giây:** có cần. Agent đã có WebSocket (`websocket_client.py`), dùng đúng gói lệnh và `check_command` mô tả ở dưới; chỉ chờ server có `/ws/agent`.
+5. **Lệnh khẩn dưới 5 giây:** agent đã dùng WebSocket `/ws/agent` với server của Trình trong phép đo loopback ngày 04/12. M4 ghi thời gian tới lúc trạng thái agent đổi; còn cần đo màn hình khóa thật qua HTTPS/WSS và Wi-Fi.
 6. **`policy_id`** = `policy_version` dạng chuỗi; `duration_sec` của app: `app_stop` mang tổng số giây của lần chạy đó.
 
 ### Luồng token
@@ -352,11 +356,11 @@ Mỗi lệnh agent trả lời 2 tin nhắn:
 
 ## 7. Khi mất mạng (nhóm chọn fail-closed)
 
-Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
+Khi mất liên lạc với máy chủ, agent giữ luật đã lưu. Các giới hạn của bản cài hiện tại ghi ở mục 8:
 
 - Mất kết nối server: dùng policy đã lưu trong SQLite, vẫn chặn web/app, vẫn đếm giờ. Event xếp hàng, có mạng lại thì gửi bù ở heartbeat kế tiếp. WebSocket tự kết nối lại (thử sau 5, 10, 20... tối đa 60 giây).
 - Chưa từng nhận policy: dùng `default_policy` (6-11 tuổi, chặn cả 6 nhóm).
-- Agent bị tắt: Windows vẫn hỏi DNS ở 127.0.0.1 mà không ai trả lời nên không vào được web; SCM bật lại service sau 5 giây.
+- Agent bị tắt: nếu DNS của card vẫn trỏ về 127.0.0.1 thì các truy vấn mới tới proxy không có phản hồi; cache, DoH hoặc kết nối đang mở vẫn có thể đi vòng. Mục 5 cấu hình SCM thử khởi động lại sau 5 giây, nhưng chưa đo SCM phục hồi service thật.
 - Đổi lại: lúc mất mạng, lệnh khẩn của bố mẹ (cộng giờ) không tới được.
 
 ## 8. Giới hạn hiện tại (cập nhật 28/12)
@@ -364,11 +368,11 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Tray UI giả: trẻ đọc được `local_token`, nên một chương trình khác có thể tắt Tray UI rồi gửi `GET /status?idle=9999` thay nó. Agent khi đó ngừng đếm giờ, không khóa Windows và không mở lại Tray UI; DNS và chặn app vẫn chạy. Thử mô phỏng ngày 28/12: `docs/measurements/m3/20261228-tray-gia`. Chưa vá.
 - `app_start`/`app_stop` tính mọi app ngoài `C:\Windows` trong phiên của trẻ, kể cả app chạy nền (driver, cập nhật...). Lúc agent vừa khởi động, mọi app đang mở đều sinh `app_start` (máy thử: 36 app). Tắt agent thì app đang mở không có `app_stop`.
 - `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
-- Xin thêm giờ: server đã có lệnh `add_time` qua WebSocket và agent đã xử lý, nhưng nút "Cho +15 phút" trên web chưa gọi `POST /devices/{id}/commands` (phần của Duy) nên bố mẹ duyệt trên web chưa cộng giờ thật trên máy trẻ.
-- Chưa chạy với bản server https/wss mới nhất (03/12): TLS, lệnh khẩn và `wipe_data` mới thử bằng server giả trong test.
+- Xin thêm giờ: mã Dashboard hiện đã nối nút "Cho +15 phút" tới lệnh `add_time`, và có form đặt `blocked_apps`. Phần agent đã đo lệnh qua API ở loopback; chưa nghiệm thu trọn luồng bấm trên web tới máy trẻ qua Wi-Fi.
+- Chưa chạy trọn luồng với server HTTPS/WSS trên máy Trình. Lệnh khẩn và `wipe_data` đã đo bằng server thật trên cùng máy ngày 04/12 qua HTTP/WS; TLS mới thử bằng server giả trong test.
 - `wipe_data` lúc máy trẻ offline: có mạng lại, heartbeat có thể gửi sự kiện cũ lên TRƯỚC khi WebSocket nhận lệnh xóa -> dữ liệu cũ quay về server. Agent không tự chặn được; server nên bỏ sự kiện có `ts` cũ hơn lúc bố mẹ bấm xóa.
 - Xóa `agent.log` chỉ cắt file về rỗng, không ghi đè chỗ trên ổ đĩa (khác `agent_cache.db` có `secure_delete`).
-- Lệnh khẩn có hiệu lực trong ~1 giây (đo được: `lock_now` tới trạng thái `locked` 0,6-1,0 giây); màn hình khóa thêm tối đa 2 giây vì Tray UI hỏi trạng thái 2 giây/lần.
+- Lệnh khẩn trong số đo ngày 04/12: `lock_now` tới trạng thái `locked` có p50 1,06 giây, p95 1,10 giây, max 1,12 giây. Chưa đo tới lúc màn hình Windows khóa thật; chu kỳ hỏi của Tray UI là 2 giây. Nguồn: `docs/measurements/m4m5_server_20261204-192907.txt`.
 - Event lên server chậm tối đa 1 chu kỳ heartbeat (60 giây).
 - Rút dây mạng đột ngột: agent cần tới ~60 giây (ping sau 30 giây im lặng + chờ pong 30 giây) mới biết WebSocket đã chết.
 - Event chưa gửi không bao giờ bị tự xóa (kể cả quá 90 ngày) để không mất dữ liệu; mất mạng rất lâu thì bảng `events` lớn dần.
@@ -385,3 +389,6 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry, nên ai đọc được khóa thì tự ký được policy giả. Nên đổi sang chữ ký khóa công khai (Ed25519).
 - Token thiết bị chỉ được bảo vệ khi đã chạy lệnh `icacls` cho thư mục `private` (mục 5); quên bước này thì trẻ vẫn đọc được `agent_cache.db`.
 - Server dựng lại từ đầu (policy_version quay về 1) thì agent bỏ qua vì phiên bản nhỏ hơn bản đang có.
+- Bộ đếm được lưu mỗi 30 giây và lúc dừng bình thường. Khi tiến trình bị tắt đột ngột, thời gian chưa lưu có thể mất; M5 mới kiểm tra lệnh chờ khi chạy lại, chưa đo mức mất dữ liệu.
+
+Checklist phần cần thử trực tiếp, ảnh còn thiếu và các điểm cần chốt với nhóm nằm trong [bàn giao phần Trí](../docs/TRI-BAN-GIAO.md).

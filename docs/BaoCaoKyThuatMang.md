@@ -23,10 +23,12 @@
 
 ## M2. So sánh các phương án chặn website
 
+Nhóm chỉ đo DNS proxy, số liệu nằm ở M4. Các phương án còn lại được so sánh theo cách hoạt động, chưa có số đo hiệu năng đối chứng. Bản phân tích của Trí nằm ở [M2 chi tiết](measurements/M2_so_sanh_cach_chan.md).
+
 | Tiêu chí | Tệp `hosts` | **DNS Proxy cục bộ (Chọn)** | Proxy HTTP(S) cục bộ | Bộ lọc WFP (Windows Filtering Platform) |
 |---|---|---|---|---|
 | **Độ chính xác** | Thấp (không hỗ trợ wildcard `*.domain.com`, phải liệt kê từng subdomain). | **Cao** theo tên miền & toàn bộ tên miền con (tra cứu hậu tố). | Rất cao (lọc được cả đường dẫn URL chi tiết). | Cao theo IP/Port, khó lọc theo tên miền thuần túy nếu không phân giải/inspect SNI. |
-| **Khả năng chặn HTTPS** | Chặn ở tầng phân giải tên miền (trước khi mở TLS), không cần giải mã HTTPS. | **Tốt** (chặn trước khi kết nối TLS), không cần cài chứng chỉ MITM. | Phải cài Root CA tự ký để giải mã TLS (MITM), dễ lỗi HSTS/certificate pinning. | Chặn được ở tầng kernel, nhưng cần phân tích TLS ClientHello (SNI) nếu lọc theo tên miền. |
+| **Khả năng chặn HTTPS** | Chặn ở tầng phân giải tên miền (trước khi mở TLS), không cần giải mã HTTPS. | **Tốt** (chặn trước khi kết nối TLS), không cần cài chứng chỉ MITM. | Có thể chặn cả miền theo đích `CONNECT`; muốn lọc đường dẫn trong HTTPS phải giải mã TLS và cài CA, có thể gặp certificate pinning. | Chặn được ở tầng kernel, nhưng cần phân tích TLS ClientHello (SNI) nếu lọc theo tên miền. |
 | **Chi phí hiện thực** | Rất thấp (sửa file text). | **Trung bình** (lập trình UDP socket xử lý gói DNS chuẩn RFC 1035). | Cao (xử lý HTTP CONNECT, TLS termination, chứng chỉ). | Rất cao (viết driver/C++ Win32 API phức tạp). |
 | **Khả năng bị vượt** | Dễ bị vượt nếu người dùng đổi DNS/dùng DoH hoặc dùng trình duyệt cache. | Có thể bị vượt nếu đổi DNS thủ công hoặc bật DoH (cần chặn DoH/khóa DNS). | Khó vượt hơn nếu ép proxy hệ thống, nhưng app ngoài không theo proxy vẫn lọt. | Khó vượt nhất (chặn ở tầng mạng/kernel). |
 | **Ảnh hưởng hiệu năng** | Không đáng kể. | **Rất thấp** (chỉ xử lý gói DNS nhỏ vài trăm byte, không đi qua luồng video/tải file). | Cao (toàn bộ lưu lượng HTTP/HTTPS đi qua proxy). | Thấp nếu tối ưu tốt trong kernel. |
@@ -37,18 +39,26 @@
 
 ## M3. Phân tích đường vòng (Bypass Techniques)
 
-*(Nhóm bổ sung kết quả thử nghiệm thực tế cho ít nhất 7 kỹ thuật dưới đây)*
+Nhóm dùng bằng chứng ngày 05/12 và số đo đổi giờ, mô phỏng Tray UI ngày 28/12. Đợt 05/12 chạy agent console, DNS ở cổng thử và AppMonitor trong tài khoản hiện tại không nâng quyền. Đây chưa phải phép thử service SYSTEM bằng tài khoản trẻ riêng. Các mục chưa thử được ghi rõ, không tính là vượt được hoặc đã ngăn được.
 
-| # | Kỹ thuật vượt rào | Mô tả cách trẻ thực hiện | Kết quả thử nghiệm thực tế | Biện pháp đối phó / Lý do chấp nhận rủi ro |
+| # | Kỹ thuật vượt rào | Cách thử | Kết quả thực tế và giới hạn | Biện pháp hiện có hoặc việc còn cần làm |
 |---|---|---|---|---|
-| 1 | **Đổi DNS thủ công** | Vào Network Settings của Windows đổi DNS từ `127.0.0.1` sang `8.8.8.8`. | *[Nhóm điền kết quả]* | Tài khoản trẻ không thuộc nhóm Administrators nên không sửa được cấu hình card mạng; hoặc chặn cổng 53 ra ngoài bằng Firewall. |
-| 2 | **DNS-over-HTTPS (DoH)** | Bật Secure DNS trong Chrome/Edge để gửi truy vấn DNS qua HTTPS port 443. | *[Nhóm điền kết quả]* | Trả `NXDOMAIN` cho tên miền canary (`use-application-dns.net`), chặn danh sách điểm cuối DoH phổ biến và cấu hình chính sách trình duyệt. |
-| 3 | **DNS-over-TLS (DoT)** | Dùng phần mềm/cấu hình gửi DNS qua TLS port 853. | *[Nhóm điền kết quả]* | Chặn kết nối ra port `853` (TCP) ở Windows Firewall đối với tài khoản chuẩn. |
-| 4 | **VPN / Proxy công cộng** | Cài ứng dụng VPN hoặc extension Proxy trên trình duyệt. | *[Nhóm điền kết quả]* | Chặn tên miền/ứng dụng VPN phổ biến trong `blocked_domains`/`blocked_apps`; tài khoản Standard User không cài được driver VPN. |
-| 5 | **Truy cập trực tiếp bằng IP** | Gõ thẳng địa chỉ IP (ví dụ `http://1.2.3.4`) để bỏ qua DNS. | *[Nhóm điền kết quả]* | Chấp nhận giới hạn đối với DNS Proxy thuần (vì không qua bước phân giải tên miền), hoặc kết hợp chặn IP biết trước ở Firewall. |
-| 6 | **Đổi tên tệp thực thi `.exe`** | Đổi `notepad.exe` thành `game.exe` hoặc ngược lại để né chặn ứng dụng. | *[Nhóm điền kết quả]* | `app_monitor.py` đối chiếu kèm **mã băm SHA-256** của tệp thực thi, không chỉ dựa vào tên tiến trình. |
-| 7 | **Kết thúc tiến trình Agent** | Mở Task Manager bấm End Task tiến trình của Agent. | *[Nhóm điền kết quả]* | Agent chạy dưới quyền `LocalSystem` (Windows Service), tài khoản trẻ (Standard User) không có quyền dừng Service; cấu hình Recovery tự khởi động lại. |
-| 8 | **Safe Mode / USB Boot / Tài khoản khác** | Khởi động Windows vào Safe Mode hoặc tạo user khác. | *[Nhóm điền kết quả]* | Khóa quyền Administrator, đặt mật khẩu BIOS/UEFI và tắt quyền tạo user mới (nằm ngoài phạm vi phần mềm, thuộc cấu hình OS). |
+| 1 | Đổi DNS thủ công | Kiểm tra quyền ghi registry TCP/IP của card Wi-Fi | Bị từ chối với `Requested registry access is not allowed`; không đổi DNS thật. Chưa thử Settings bằng tài khoản trẻ | Dùng tài khoản thường; chưa có bộ lọc chặn DNS đi thẳng ra ngoài |
+| 2 | DoH | So DNS proxy với API DoH Cloudflare | Proxy trả NXDOMAIN cho Facebook, DoH trả `Status=0` và bản ghi A; agent không thấy truy vấn miền này. Chưa thử trên trình duyệt sau cấu hình chống DoH | Đã có danh sách chặn điểm cuối DoH và hướng dẫn chính sách trình duyệt; cần thử lại |
+| 3 | Truy cập bằng IP | HTTP/HTTPS trực tiếp tới IP Facebook | HTTP trả 301; HTTPS bị từ chối vì chứng chỉ không khớp IP. Chưa xác nhận mở được trang | DNS proxy không xử lý kết nối bỏ qua DNS; chưa có lọc IP |
+| 4 | Proxy/VPN | HTTP CONNECT qua proxy thử nghiệm ở loopback | Nhận HTTP 200, 367565 byte qua TLS hợp lệ; agent không thấy DNS Facebook. Chưa thử VPN hay tiện ích thật | Danh sách chặn một số miền proxy/VPN; proxy tự phân giải miền vẫn là giới hạn |
+| 5 | Safe Mode | Cần khởi động vào Safe Mode with Networking | Chưa thử; máy đo chưa cài service | Có hướng dẫn SafeBoot trong README, chưa xác nhận sau khi khởi động lại |
+| 6 | USB boot | Cần khởi động hệ điều hành khác từ USB | Chưa thử | Cần cấu hình BIOS/UEFI bởi người quản trị; ngoài phần agent |
+| 7 | Tài khoản Windows khác | Cần đăng nhập tài khoản trẻ và kiểm tra service dùng chung | Chưa thử; các phép console chỉ phản ánh tài khoản hiện tại | Cần máy cài service và tài khoản trẻ riêng |
+| 8 | Tắt Tray UI/agent | Tắt Tray thật, yêu cầu khóa agent console | Agent báo `locked` nhưng desktop vẫn là `Default`, DNS vẫn trả NXDOMAIN. Chưa thử dừng service SYSTEM bằng tài khoản trẻ | Có Tray guard đã kiểm bằng test; cần nghiệm thu service và SCM |
+| 9 | Đổi tên `.exe` | Chép PING.EXE thành `hoc_bai_m3.exe`, giữ SHA-256 trong luật | AppMonitor đóng tiến trình thật với `matched_by=sha256`, `renamed=true`; lần quét đầu 6,37 giây | Đã nhận bằng SHA-256; chưa phải số đo chu kỳ quét service |
+| 10 | Sửa `hosts` | Thêm tên `.test`, so kết quả Windows và proxy rồi hoàn nguyên | Proxy trả NXDOMAIN, Windows đọc `127.0.0.1` từ hosts. Users có FullControl trên máy thử; đã trả nội dung về như cũ | Cần kiểm tra và sửa ACL khi triển khai; quyền này không đại diện mọi máy Windows |
+| 11 | Đổi giờ Windows | M6 ngày 28/12, có máy chủ giả gửi giờ thật | Lùi 3 giờ: 20 → 72 giây; về hôm qua: 72 → 84; tiến sang ngày mai: 85 → 99. Hạn mức giữ 60 phút | Đã đối chiếu giờ máy chủ; khởi động khi chưa có mạng vẫn còn giới hạn |
+| 12 | Sửa file agent | Mở `blocked_domains.json` bằng `r+b` trong phiên không nâng quyền | Mở ghi được ở thư mục thử trên D:; nội dung và hash không đổi. Chưa thử bản Program Files | Cần cài agent/Python vào Program Files và kiểm tra ACL bằng tài khoản trẻ |
+| 13 | Giả Tray UI | Mô phỏng Tray gửi trạng thái rảnh tay ngày 28/12 | Tray thật đếm thêm 6 giây; Tray giả đếm thêm 0. Ở trạng thái `locked`, số lệnh khóa/mở Tray là 0 khi Tray giả báo, là 2 khi không ai báo | Chưa vá; cần giảm phụ thuộc vào dữ liệu do Tray UI gửi. Chưa thử service SYSTEM |
+| 14 | DoT | DNS qua TLS tới cổng TCP 853 | Chưa thử, chưa có số đo | DNS proxy không xử lý luồng DoT; chưa triển khai quy tắc tường lửa chặn cổng này |
+
+Nguồn và cách tái hiện: [M3 chi tiết](measurements/M3_vuot_chan.md), [kết quả mạng/AppMonitor](measurements/m3/20261205-164659/results.json), [kết quả quyền cục bộ và Tray thật](measurements/m3/20261205-164659/local-results.json), [M6](measurements/m6_clock_20261228-105544.txt), [mô phỏng Tray giả](measurements/m3/20261228-tray-gia/ket-qua.txt). Số thứ tự 1 đến 12 giữ theo bảng M3 chi tiết. Bằng chứng cũ phản ánh phiên bản lúc thử; các thay đổi chống DoH và Tray guard cần thử lại trên bản cài hiện tại.
 
 ---
 
@@ -66,12 +76,12 @@ Số liệu thực tế được đo trên máy thật (`Windows-11-10.0.26300-S
 | `via_agent_blocked` (miền bị chặn) | 50 | 0 | 1.66 | 1.91 | 13.78 | 48.25 | 4.73 |
 
 * **Nhận xét:**
-  * Agent chỉ làm tăng độ trễ ở mức rất nhỏ: **p50 tăng +1.31 ms**, **p95 tăng +9.16 ms** so với truy vấn trực tiếp.
+  * Trong lần đo này, **p50 tăng +1.31 ms**, **p95 tăng +9.16 ms** so với truy vấn trực tiếp. Mẫu chậm nhất qua agent là 1172.19 ms, nên chưa thể kết luận mọi truy vấn đều chỉ chậm thêm vài mili giây.
   * Đối với tên miền bị chặn, Agent phản hồi `NXDOMAIN` ngay tại máy cục bộ với trung vị **p50 = 1.91 ms** (nhanh hơn nhiều lần so với ra Internet).
   * Độ chính xác mã phản hồi: **0 lỗi** (0 trường hợp sai `RCODE 0` / `RCODE 3`).
 
 ### 4.2. Tài nguyên CPU và RAM của Agent (`m4_resources_20261204-130619.txt`)
-* **Phương pháp đo:** Lấy 60 mẫu mỗi pha (1 mẫu/giây) ở trạng thái rảnh (`idle`) và trạng thái có tải DNS (`load`: 612 truy vấn DNS trong 60 giây, ~10 truy vấn/giây). Ghi chú: `CPU%` theo chuẩn 100% = 1 lõi đầy.
+* **Phương pháp đo:** Lấy 60 mẫu mỗi pha (1 mẫu/giây) ở trạng thái rảnh (`idle`) và trạng thái có tải DNS (`load`: 612 truy vấn DNS trong 60 giây, ~10 truy vấn/giây, mất 17 truy vấn). Agent không nối máy chủ trong phép đo này. Ghi chú: `CPU%` theo chuẩn 100% = 1 lõi đầy.
 
 | Pha | Số mẫu (`n`) | CPU p50 | CPU p95 | CPU max | RAM p50 | RAM max | Số luồng |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -81,19 +91,34 @@ Số liệu thực tế được đo trên máy thật (`Windows-11-10.0.26300-S
 * **Nhận xét:** Mức tiêu thụ tài nguyên rất nhẹ (~39 MB RAM ổn định, CPU trung vị < 1% khi rảnh và ~3.1% trên 1 lõi khi chịu tải liên tục).
 
 ### 4.3. Độ trễ áp dụng chính sách từ Dashboard đến máy trẻ
-*(Nhóm bổ sung: Kết quả đo 30 mẫu thời gian từ lúc bấm `PUT /policy` trên Dashboard đến lúc Agent nhận và áp dụng xong `policy_version` mới qua nhịp tim / WebSocket)*
+
+Nhóm dùng `agent/measure_with_server.py` ngày 04/12 để gọi API tương ứng thao tác Dashboard. Máy chủ thật của Trình trong thư mục `main-check` và agent thật chạy trên cùng máy, qua HTTP/WS tại `127.0.0.1`, heartbeat 60 giây. Script gọi `PUT /policy` sau khoảng chờ ngẫu nhiên trong chu kỳ heartbeat, rồi đọc `policy_version` tại API nội bộ của agent. Chính sách được lấy qua heartbeat; WebSocket nhận lệnh khẩn. Phép đo chưa gồm thao tác bấm trên trình duyệt, độ trễ Wi-Fi hay TLS.
+
+| Thao tác | Số mẫu hợp lệ | Mẫu quá thời gian chờ | p50 (giây) | p95 (giây) | Max (giây) |
+|---|---:|---:|---:|---:|---:|
+| Đổi chính sách `PUT /policy` | 29 | 1 | 27.94 | 55.92 | 56.25 |
+| Khóa ngay `lock_now` qua WebSocket | 30 | 0 | 1.06 | 1.10 | 1.12 |
+| Cộng giờ `add_time` qua WebSocket | 30 | 0 | 1.05 | 1.12 | 1.17 |
+
+Các mẫu policy hợp lệ dưới 60 giây; các mẫu lệnh khẩn dưới 5 giây trong điều kiện loopback. Mẫu policy số 27 không có kết quả vì máy ngủ giữa chừng; CSV giữ dòng trống, không tính vào p50/p95. Ghi chú TXT đối chiếu thời gian ngủ với nhật ký Windows. Không coi mẫu đó là policy áp dụng thành công trong 60 giây.
+
+Với `lock_now`, mốc kết thúc là agent báo `state=locked`; với `add_time`, mốc kết thúc là agent rời trạng thái này. Script không đo màn hình Windows khóa thật. Một lần `wipe_data` mất 1.34 giây tới khi agent thông báo đã xóa, nhật ký phụ huynh có kết quả xóa. Đây là một mẫu riêng, chưa đủ để tính phân vị.
+
+Nguồn: [TXT M4/M5](measurements/m4m5_server_20261204-192907.txt), [CSV từng mẫu](measurements/m4m5_server_20261204-192907.csv). Cần đo lại từ Dashboard qua HTTPS/WSS với máy Trình trên Wi-Fi, đồng thời quan sát thời điểm màn hình khóa thật; vị trí bổ sung ghi trong [bàn giao phần Trí](TRI-BAN-GIAO.md).
 
 ---
 
 ## M5. Khả năng chịu lỗi (Fault Tolerance)
 
-*(Nhóm bổ sung kết quả quan sát thực tế và thời gian phục hồi cho 3 kịch bản)*
+Số đo dưới đây dùng cùng lần chạy loopback ở M4.3. Script tắt và chạy lại các tiến trình thử, không rút mạng và không cài Windows Service. Thời gian phục hồi tính từ lúc script bắt đầu chạy lại máy chủ hoặc agent.
 
-| Kịch bản sự cố | Hành vi mong đợi | Hành vi thực tế quan sát được | Thời gian phục hồi |
+| Kịch bản sự cố | Hành vi mong đợi | Hành vi quan sát được | Thời gian phục hồi và giới hạn |
 |---|---|---|---|
-| **1. Mất kết nối mạng** | Agent tiếp tục áp dụng chính sách trong `local_cache.py`, tiếp tục đếm giờ và lưu sự kiện vào hàng đợi `offline_handler.py`; khi có mạng đồng bộ theo lô không trùng lặp. | *[Nhóm điền kết quả kiểm thử thực tế]* | *[Nhóm điền]* |
-| **2. Máy chủ ngừng hoạt động** | Agent không crash khi `GET /agent/policy` hoặc `POST /agent/events` lỗi kết nối; giữ nguyên chính sách đệm và thử lại theo chu kỳ. | *[Nhóm điền kết quả kiểm thử thực tế]* | *[Nhóm điền]* |
-| **3. Agent bị kết thúc bất ngờ** | Windows Service Control Manager (SCM) tự động khởi động lại Service; dữ liệu hàng đợi và bộ đếm không bị mất nhờ lưu SQLite cục bộ. | *[Nhóm điền kết quả kiểm thử thực tế]* | *[Nhóm điền]* |
+| 1. Mất kết nối mạng | Giữ luật đã lưu, tiếp tục đếm/chặn, xếp hàng sự kiện rồi gửi bù khi có mạng | Chưa thử rút mạng hoặc ngắt Wi-Fi. `test_network_error_keeps_events_queued` kiểm tra giữ sự kiện khi lỗi mạng; việc tắt máy chủ ở dòng sau chỉ chứng minh mất liên lạc với máy chủ | Chưa có số đo phục hồi mạng thật |
+| 2. Máy chủ ngừng hoạt động | Agent tiếp tục chạy và nối lại; sự kiện trong lúc mất máy chủ được gửi bù | Script tắt máy chủ 20 giây; agent sau đó nối lại WebSocket. `unlock_request` sinh lúc mất máy chủ lên server thành 1 dòng | WebSocket trực tuyến lại sau 19.11 giây; thấy sự kiện sau 37.19 giây, đều tính từ lúc bắt đầu bật lại máy chủ. Mỗi phép có một mẫu |
+| 3. Agent bị tắt đột ngột | Khi chạy lại, agent nhận lệnh chờ; bản cài service cần SCM tự phục hồi và kiểm tra dữ liệu đã lưu | Khi agent tắt, lệnh khóa ở trạng thái `pending`; script chạy lại agent, rồi đọc được `state=locked` | 3.25 giây tính từ lúc script bật lại agent. Chưa phải thời gian SCM phục hồi, chưa đo màn hình khóa hay mức mất bộ đếm/hàng đợi |
+
+Nguồn: [TXT](measurements/m4m5_server_20261204-192907.txt), [CSV](measurements/m4m5_server_20261204-192907.csv) và `agent/test_offline_handler.py`. Một dòng sự kiện sau sự cố chỉ xác nhận trường hợp thử này, chưa chứng minh mọi tình huống gửi lại đều không trùng. Nhóm cần bổ sung thử mất mạng thật, máy chủ trên máy Trình và SCM bằng tài khoản trẻ; chưa điền thời gian cho các phép chưa chạy.
 
 ---
 

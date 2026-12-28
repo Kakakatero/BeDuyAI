@@ -1,0 +1,50 @@
+KIỂM TRA PHẦN TRÍ NGÀY 28/12/2026
+Nhánh tich-hop, nền 1311fcf; đợt này chỉ sửa tài liệu.
+
+TEST AGENT
+Lệnh chạy từ agent bằng Python .venv, PYTHONUTF8=1:
+..\.venv\Scripts\python -m pytest -q -p no:cacheprovider --ignore=.pytest_cache --basetemp <thư mục tạm mới> --tb=short
+Kết quả quan sát: 71 passed in 7.93s, exit code 0.
+Lệnh chuẩn trước đó lỗi khi quét agent/.pytest_cache (WinError 5).
+Bỏ qua cache thì thư mục pytest-of-Technical Support cũ cũng lỗi WinError 5.
+Dùng thư mục tạm mới để chạy đủ test; không đổi ACL hoặc thiết lập Windows.
+
+ĐỐI CHIẾU SỐ ĐÃ LƯU
+Tính lại từ CSV/JSON, không phải lần đo mạng mới.
+Phân vị dùng statistics.quantiles(n=100, method=inclusive) trên mili giây rồi đổi sang giây, giống script đo.
+F1 152945: thực 3602,1 giây; đếm 3602; lệch -0,1 giây/giờ.
+F1 203644: đếm 3209 giây; TXT ghi máy ngủ, loại khỏi kết luận sai số khi hoạt động liên tục.
+F2: 48/50 = 96%; miền thật 41/43 = 95,3%; mô phỏng 7; chặn nhầm 0/20; không có mẫu giáo dục qua SafeSearch.
+F2 lọt agar.io, slither.io; www.facebook.com và m.facebook.com bị chặn.
+blocked_domains.json: 6 nhóm, 232 mục; adult 39 miền mô phỏng; bypass 46 miền ngoài 6 nhóm.
+M4 lock_now: n=30, mất=0, p50/p95/max=1.06/1.10/1.12 giây.
+M4 add_time: n=30, mất=0, p50/p95/max=1.05/1.12/1.17 giây.
+M4 policy: n=29, mất=1, p50/p95/max=27.94/55.92/56.25 giây.
+M4/M5 wipe_data: 1.34 giây, một mẫu; agents_notified=['win-m4-d47cb9'], nhật ký bố mẹ có kết quả xóa=True.
+M4/M5 m5_server_back_ws: 19.11 giây, một mẫu; server tắt 20 giây; đo từ lúc bật lại tới khi lệnh tới agent ngay.
+M4/M5 m5_offline_event_synced: 37.19 giây, một mẫu; unlock_request sinh lúc mất server, trên server có 1 dòng.
+M4/M5 m5_agent_restart_lock: 3.25 giây, một mẫu; lệnh lúc agent tắt: pending; đo từ lúc bật lại agent tới khi máy khóa.
+M4 DNS direct: n=99, mất=1, min/p50/p95/max/TB=24.61/45.75/88.69/202.17/52.53 ms.
+M4 DNS via_agent: n=100, mất=0, min/p50/p95/max/TB=31.80/47.06/97.85/1172.19/69.09 ms.
+M4 DNS via_agent_blocked: n=50, mất=0, min/p50/p95/max/TB=1.66/1.91/13.78/48.25/4.73 ms.
+M4 DNS chênh lệch p50 47,06 - 45,75 = 1,31 ms; p95 97,85 - 88,69 = 9,16 ms.
+M4 tài nguyên idle: 60 mẫu; CPU p50/p95/max và RAM p50/max=0.75/1.50/4.60/38.9/39.4.
+M4 tài nguyên load: 60 mẫu; CPU p50/p95/max và RAM p50/max=3.10/9.20/13.80/39.1/39.4.
+M4 TXT tài nguyên: agent offline, 612 truy vấn/60 giây, mất 17.
+M3 JSON: DoH Status=0; IP HTTP 301; CONNECT HTTP 200/367565 byte; app đổi tên bị đóng theo SHA-256, 6,37 giây.
+M3 local JSON: hosts bỏ qua DNS; file agent mở ghi được nhưng không đổi; console locked, desktop vẫn Default.
+M6 CSV ngày 28/12: 20->72, 72->84, 85->99 giây; hạn mức 3600 giây = 60 phút.
+Tray giả TXT: đếm thêm 6,0/0,0 giây; ở locked số lệnh khóa/mở Tray 0/2.
+
+GIỚI HẠN KIỂM TRA
+Không đo mạng mới, không đổi giờ/DNS/registry, không cài service hoặc gói, không commit/push.
+Mốc thời gian trong thiết kế đối chiếu mã nguồn/test; không gọi là số đo phần cứng mới.
+Các phép service, tài khoản trẻ, ảnh thật, Wi-Fi và quyết định nhóm còn ở docs/TRI-BAN-GIAO.md.
+
+KIỂM TRA TÀI LIỆU
+git diff --check: không có lỗi khoảng trắng.
+Phạm vi: 7 file tài liệu phần Trí; không sửa mã nguồn, server hoặc Dashboard.
+BaoCao.md chỉ đổi mục 3.3, 5.2, 5.4; phần của Trình và Duy giữ nguyên.
+Phụ lục M1 của Trình và M6 đã hoàn thành giữ nguyên.
+Các file sửa/tạo đọc được bằng UTF-8; liên kết tương đối đều có đích tồn tại.
+Tên test dùng làm dẫn chứng trong báo cáo/phụ lục có trong các file test agent.
