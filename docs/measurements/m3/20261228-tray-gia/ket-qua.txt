@@ -1,0 +1,4 @@
+Tray thật, con đang dùng máy (idle=0), 6 giây   : đếm thêm 6.0 giây
+Tray giả báo rảnh tay (idle=9999), 6 giây       : đếm thêm 0.0 giây
+Máy đang khóa, Tray giả vẫn báo: trạng thái locked | số lệnh khóa/mở lại Tray: 0
+Máy đang khóa, không ai báo    : trạng thái locked | số lệnh khóa/mở lại Tray: 2

@@ -358,8 +358,9 @@ Có sự cố thì luật vẫn giữ nguyên, không bao giờ "mở toang":
 - Agent bị tắt: Windows vẫn hỏi DNS ở 127.0.0.1 mà không ai trả lời nên không vào được web; SCM bật lại service sau 5 giây.
 - Đổi lại: lúc mất mạng, lệnh khẩn của bố mẹ (cộng giờ) không tới được.
 
-## 8. Giới hạn hiện tại (cập nhật 04/12)
+## 8. Giới hạn hiện tại (cập nhật 28/12)
 
+- Tray UI giả: trẻ đọc được `local_token`, nên một chương trình khác có thể tắt Tray UI rồi gửi `GET /status?idle=9999` thay nó. Agent khi đó ngừng đếm giờ, không khóa Windows và không mở lại Tray UI; DNS và chặn app vẫn chạy. Thử mô phỏng ngày 28/12: `docs/measurements/m3/20261228-tray-gia`. Chưa vá.
 - `app_start`/`app_stop` tính mọi app ngoài `C:\Windows` trong phiên của trẻ, kể cả app chạy nền (driver, cập nhật...). Lúc agent vừa khởi động, mọi app đang mở đều sinh `app_start` (máy thử: 36 app). Tắt agent thì app đang mở không có `app_stop`.
 - `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
 - Xin thêm giờ: server đã có lệnh `add_time` qua WebSocket và agent đã xử lý, nhưng nút "Cho +15 phút" trên web chưa gọi `POST /devices/{id}/commands` (phần của Duy) nên bố mẹ duyệt trên web chưa cộng giờ thật trên máy trẻ.

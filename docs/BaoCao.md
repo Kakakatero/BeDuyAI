@@ -107,7 +107,74 @@ Nhóm dùng thư viện chuẩn **`sqlite3`** của Python trực tiếp thay v�
 *[Trình bổ sung nội dung]*
 
 ### 3.3. Agent trên Windows *(Trí viết — 3 trang)*
-*[Trí bổ sung nội dung & Hình 3.2, 3.3]*
+Agent là phần chạy trên máy của con, viết bằng Python, nằm trong thư mục `agent/`. Nó đếm thời gian dùng máy, đóng ứng dụng bị chặn và lọc tên miền. Cha mẹ đặt quy tắc trên web. Agent hỏi máy chủ mỗi 60 giây, thấy bản mới thì kiểm tra chữ ký, áp dụng rồi lưu vào SQLite. Khi mất mạng, agent dùng tiếp bản đã lưu.
+
+#### 3.3.1. Service và biểu tượng khay
+
+Agent gồm hai chương trình. `agent_service.py` là một Windows Service, tức chương trình Windows tự chạy nền khi bật máy. Nó chạy bằng SYSTEM, tài khoản có quyền cao nhất trên máy, nên theo phân quyền mặc định của Windows thì tài khoản thường của con không tắt được. `tray_ui.py` là biểu tượng ông mặt trời ở khay hệ thống, chạy trong phiên đăng nhập của con với quyền của con.
+
+Nhóm tách làm hai vì Windows đặt mọi service ở phiên 0, một phiên không có màn hình cho người dùng. Service không hiện được biểu tượng hay thông báo, cũng không biết con có đang chạm chuột, bàn phím không. Tray UI làm được những việc đó, nhưng con tắt được nó. Vì vậy service giữ việc chặn và đếm giờ, còn Tray UI lo phần hiển thị và khóa màn hình.
+
+Hai chương trình nói chuyện với nhau bằng HTTP tại `127.0.0.1:47800`. Đây là địa chỉ loopback: gói tin quay lại ngay trong máy, không ra card mạng, nên máy khác trong LAN không gọi vào được. Cứ 2 giây, Tray UI gửi `GET /status` kèm số giây con không chạm máy và nhận về trạng thái, thời gian còn lại, thông báo mới. Khi con bấm "Xin thêm giờ", nó gửi `POST /unlock-request`.
+
+Mỗi request phải kèm token, một chuỗi ngẫu nhiên 128 bit mà service tạo lại mỗi lần khởi động và ghi vào file `local_token`. JavaScript của một trang web lạ có thể gửi request tới `127.0.0.1` nhưng không đọc được file trên ổ đĩa, nên không có token và bị trả mã 403. Con thì đọc được file này, vì Tray UI chạy bằng tài khoản của con. Mục 4.2 nói về rủi ro đó.
+
+Nếu Tray UI im lặng quá 15 giây, service coi như nó đã bị tắt và làm ba việc:
+
+- Ngừng ghi trang web và ứng dụng con dùng, vì đề không cho phép theo dõi ẩn.
+- Vẫn chặn và vẫn đếm giờ, để tắt biểu tượng không thành cách thoát quy tắc.
+- Mở lại Tray UI. Nếu máy đang ở trạng thái khóa thì khóa luôn Windows.
+
+Hình 3.2 là popup con thấy khi bấm vào biểu tượng: số phút còn lại, thời gian đã dùng, trang hoặc ứng dụng vừa bị chặn kèm lý do, và tình trạng kết nối máy chủ.
+
+*[Chèn Hình 3.2: Popup của con, chụp khi agent đang chạy]*
+
+#### 3.3.2. Đếm giờ (`quota_manager.py`)
+
+Đồng hồ ở góc màn hình có thể bị chỉnh, nên agent đo thời gian bằng đồng hồ đơn điệu (monotonic clock). Loại đồng hồ này giống đồng hồ bấm giờ: chỉ tăng, và không đổi khi ai đó sửa giờ Windows. Mỗi giây agent cộng khoảng thời gian vừa trôi qua vào bộ đếm, tối đa 5 giây một lần, nhờ vậy lúc máy ngủ không bị tính.
+
+Giờ Windows chỉ dùng để biết hôm nay là ngày nào, thứ mấy và đang ở ô nào của lịch 7×48. Bộ đếm về 0 khi ngày tiến lên. Lùi đồng hồ về hôm qua thì bộ đếm giữ nguyên.
+
+Con không chạm chuột hay bàn phím từ 5 phút trở lên thì agent ngừng cộng giờ. Năm phút đầu vẫn bị tính, vì phải hết khoảng đó agent mới kết luận con đã rời máy. Bộ đếm được lưu xuống SQLite mỗi 30 giây nên khởi động lại máy không được thêm giờ.
+
+| Tình huống | Agent làm gì |
+|---|---|
+| Còn 10, 5, 1 phút | Hiện thông báo nhắc giờ |
+| Hết giờ trong ngày | Cho 60 giây ân hạn để con lưu bài, rồi khóa |
+| Ngoài khung giờ của lịch | Khóa ngay, không ân hạn |
+| Cha mẹ bấm khóa từ xa | Khóa ngay, tới khi được cộng giờ hoặc sang ngày mới |
+
+Khi máy ở trạng thái khóa, Tray UI gọi hàm `LockWorkStation` của Windows để đưa máy về màn hình khóa. Con đăng nhập lại thì khoảng 2 giây sau máy khóa tiếp.
+
+#### 3.3.3. Chặn ứng dụng (`app_monitor.py`)
+
+Mỗi 2 giây agent quét các chương trình đang chạy trong phiên của con. Một luật chặn gồm tên file và có thể kèm mã SHA-256, chuỗi 64 ký tự hex tính từ toàn bộ nội dung file. Chỉ cần khớp tên hoặc khớp mã là agent đóng ứng dụng. Con đổi tên `game.exe` thành `hoc_bai.exe` thì nội dung file không đổi, nên mã vẫn khớp. Ngược lại, khi trò chơi cập nhật bản mới, mã thay đổi nhưng tên thường giữ nguyên.
+
+Tính SHA-256 phải đọc hết file, nên agent nhớ kết quả và chỉ tính lại khi kích thước hoặc thời điểm sửa file thay đổi. Agent bỏ qua mọi file trong `C:\Windows` để khỏi đóng nhầm chương trình hệ thống.
+
+Sau khi đóng ứng dụng, agent hiện thông báo kèm lý do (hình 3.3). Nếu nhận ra bằng SHA-256, thông báo ghi rõ là file đã bị đổi tên.
+
+*[Chèn Hình 3.3: Thông báo chặn ứng dụng]*
+
+#### 3.3.4. DNS proxy (`dns_proxy.py`)
+
+Muốn mở một trang, trình duyệt phải hỏi DNS để đổi tên miền thành địa chỉ IP. Khi cài agent, DNS của card mạng được đặt thành `127.0.0.1`, nên câu hỏi đi từ trình duyệt qua Windows tới proxy của agent ở cổng UDP 53. Proxy đọc tên miền trong gói tin rồi xử lý theo một trong ba cách:
+
+1. Miền bị chặn: trả lời NXDOMAIN, mã lỗi DNS nghĩa là "tên miền không tồn tại". Trình duyệt không có địa chỉ IP nên không mở được trang.
+2. Trang tìm kiếm của Google, YouTube, Bing: chuyển sang bản SafeSearch.
+3. Các miền còn lại: hỏi tiếp DNS thật ở `8.8.8.8` rồi gửi câu trả lời về.
+
+Để chặn cả miền con, proxy bỏ dần từng phần bên trái của tên. Với `a.b.facebook.com`, nó tra lần lượt `a.b.facebook.com`, `b.facebook.com` rồi `facebook.com`. Một luật `facebook.com` vì thế chặn mọi miền con mà không đụng tới `notfacebook.com`.
+
+Danh sách chặn có 232 mục chia thành 6 nhóm: mạng xã hội, trò chơi, người lớn, cờ bạc, mua sắm, phim và video. Cha mẹ bật tắt từng nhóm trên web và thêm được miền riêng. Nhóm người lớn trong bản nộp chỉ có miền mô phỏng dạng `nguoi-lon01.example`, vì đề cấm nộp kèm tên miền thật; cách nạp danh sách thật ghi trong `agent/README.md`. Ngoài 6 nhóm này, agent luôn chặn 46 miền của các dịch vụ giúp đi vòng qua proxy: máy chủ DNS-over-HTTPS, web proxy và VPN.
+
+*[Trí cập nhật khi nhóm chốt bảng quy đổi sang 6 nhóm của đề]*
+
+SafeSearch dùng bản ghi CNAME, loại bản ghi nói rằng "tên này là bí danh của tên kia". Khi máy hỏi `www.google.com`, proxy trả lời đó là bí danh của `forcesafesearch.google.com`, và Google tự lọc kết quả ở phía họ. YouTube và Bing cũng có địa chỉ riêng như vậy là `restrict.youtube.com` và `strict.bing.com`.
+
+Mỗi câu trả lời DNS có TTL, số giây máy được phép nhớ nó. Nếu DNS thật cho nhớ 5 phút, một trang vừa bị chặn vẫn vào được cho tới khi hết 5 phút đó. Proxy vì vậy hạ TTL xuống tối đa 30 giây, và agent xóa bộ nhớ DNS của Windows mỗi khi nhận quy tắc mới.
+
+Câu hỏi DNS chỉ có tên miền. Đường dẫn và nội dung trang nằm trong HTTPS đã mã hóa, nên agent không đọc được con xem gì, và cũng không chặn riêng được một video. Kết quả đo nằm ở mục 5.2.
 
 ### 3.4. Giao diện web (`dashboard/`) *(Duy viết — 2 trang)*
 
@@ -134,7 +201,33 @@ Giao diện web được xây dựng bằng HTML5, CSS3 và JavaScript thuần (
 *[Trình bổ sung nội dung & Hình 4.1]*
 
 ### 4.2. Mô hình mối đe dọa *(Trí viết — 1 trang)*
-*[Trí bổ sung nội dung]*
+Nhóm phân tích theo STRIDE, cách chia mối đe dọa thành sáu loại. Bảng dưới lấy mỗi loại một ví dụ; bản đầy đủ gồm 10 mối đe dọa nằm ở `docs/THREATMODEL.md`.
+
+| Loại | Mối đe dọa | Cách chống |
+|---|---|---|
+| Giả mạo (S) | Máy lạ trong LAN giả làm máy chủ | HTTPS với TLS 1.2 trở lên, agent chỉ tin CA của nhóm |
+| Sửa đổi (T) | Sửa quy tắc trên đường truyền, ví dụ tăng số phút | Máy chủ ký HMAC-SHA256, agent từ chối khi chữ ký sai |
+| Chối bỏ (R) | Cha mẹ nói mình không đổi quy tắc | Nhật ký ghi thời điểm, IP, giá trị cũ và mới |
+| Lộ thông tin (I) | Đổi `device_id` để xem dữ liệu nhà khác | Mọi truy vấn đều kiểm tra chủ của thiết bị |
+| Từ chối dịch vụ (D) | Dò mã ghép đôi liên tục | Mã dùng một lần, hạn 10 phút; một IP sai 20 lần thì bị chặn 15 phút |
+| Leo thang quyền (E) | Con sửa file của agent để chạy mã bằng quyền SYSTEM | Cài vào `C:\Program Files`, nơi tài khoản thường chỉ được đọc |
+
+#### Kịch bản 1: chính con là người tấn công
+
+Con dùng máy hằng ngày nên có nhiều cơ hội vượt chặn nhất. Biện pháp nền là cho con dùng tài khoản Windows thường, loại tài khoản không đổi được giờ máy và DNS của card mạng. Nhóm đã thử một số cách vượt (phụ lục M3, M6):
+
+- Lùi đồng hồ 3 giờ: bộ đếm vẫn tăng, từ 63 lên 98 giây.
+- Đổi tên ứng dụng bị chặn: agent nhận ra bằng SHA-256 và đóng.
+- Sửa file `hosts`: vượt được trên máy thử, vì máy này cho mọi tài khoản ghi file đó. Phải trả quyền về mặc định trước khi dùng.
+- Hỏi tên miền qua DNS-over-HTTPS: vượt được ngày 05/12. Nhóm đã thêm danh sách chặn các máy chủ này nhưng chưa thử lại trên trình duyệt.
+
+Nhóm biết một lỗ hổng chưa vá, nằm ở `local_token` (xem thêm mục 5.4). Con đọc được file này, nên một chương trình khác có thể tắt Tray UI rồi dùng token báo với service rằng không ai chạm máy. Nhóm thử mô phỏng ngày 28/12 (`docs/measurements/m3/20261228-tray-gia`): agent ngừng đếm giờ, và khi máy đang ở trạng thái khóa cũng không mở lại Tray UI hay khóa Windows. Trẻ 6 đến 11 tuổi khó tự viết chương trình như vậy, nhưng có thể nhận từ người khác.
+
+#### Kịch bản 2: sản phẩm bị dùng để theo dõi người lớn
+
+Ai đó có thể cài agent lên máy của vợ, chồng hoặc nhân viên. Nhóm không làm chế độ ẩn. Biểu tượng luôn nằm ở khay hệ thống, và khi nó biến mất quá 15 giây thì agent ngừng ghi trang web, ứng dụng đã dùng, chỉ còn ghi các lần bị chặn. Người bị quản lý xem được dữ liệu về mình và biết ai đã đổi quy tắc. Agent không chụp màn hình, không ghi phím, không lưu đường dẫn trang.
+
+Phần mềm không biết người ngồi trước máy là trẻ em hay người lớn. Người có quyền quản trị và biết lập trình cũng có thể sửa mã nguồn để bỏ biểu tượng. Phần này nhóm chỉ giới hạn được bằng phạm vi sử dụng hợp pháp ở mục 1.4.
 
 ### 4.3. Quyền riêng tư và chống lạm dụng *(Duy viết — 1 trang)*
 
@@ -159,7 +252,9 @@ Giao diện web được xây dựng bằng HTML5, CSS3 và JavaScript thuần (
 *[Hoàn thiện bảng tiêu chí / cách thử / kết quả đo / đạt hay chưa sau buổi demo 28/12]*
 
 ### 5.4. Hạn chế và hướng phát triển *(Trí viết — 1 trang; Trình và Duy góp ý)*
-*[Trí, Trình, Duy chốt sau buổi demo 28/12]*
+- Con có thể giả làm Tray UI để không bị đếm giờ và không bị khóa màn hình (mục 4.2). Service đang dựa vào Tray UI để biết con có chạm máy không và để khóa màn hình, trong khi Tray UI chạy bằng tài khoản của con. Chặn website và ứng dụng không bị ảnh hưởng vì nằm trong service. Hướng sửa: service tự khóa Windows và tự kiểm tra việc con có đang dùng máy.
+
+*[Các hạn chế còn lại: Trí, Trình, Duy chốt sau buổi demo 28/12]*
 
 ---
 
