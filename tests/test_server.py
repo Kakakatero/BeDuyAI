@@ -660,6 +660,36 @@ def test_audit_has_ip_and_old_new_values(clean_ip):
     assert "login_failed" in actions
     assert "login" in actions
 
+
+def test_every_audit_entry_has_ip(clean_ip):
+    """Đề F4: nhật ký ghi mọi thay đổi kèm địa chỉ IP, kể cả ghép máy và lệnh khẩn."""
+    parent = make_client("ipdu@test.com")
+    parent.post("/devices", json={"device_id": "ip-may-1"})
+    code = parent.post("/pairing-codes").json()["code"]
+    tok = TestClient(app).post("/enroll", json={"code": code, "device_id": "ip-may-2"}).json()
+    kid = parent.post("/child-accounts", json={"email": "ip-be@test.com", "password": "matkhau123"}).json()["id"]
+    assert parent.put("/devices/ip-may-2/child", json={"child_id": kid}).status_code == 200
+    with TestClient(app).websocket_connect(ws_url("ip-may-2"), headers=bearer(tok)) as ws:
+        wait_connected("ip-may-2")
+        parent.post("/devices/ip-may-2/commands", json={"type": "lock_now"})
+        ws.send_json({"command_id": ws.receive_json()["command"]["command_id"], "status": "applied"})
+        for _ in range(50):
+            rows = parent.get("/audit").json()
+            if any(x["action"] == "command_applied" for x in rows):
+                break
+            time.sleep(0.05)
+    assert parent.delete("/devices/ip-may-1").status_code == 200
+    rows = parent.get("/audit").json()
+    actions = {x["action"] for x in rows}
+    assert {"device_added", "pairing_code_created", "device_paired", "device_child_set",
+            "command_created", "command_applied", "device_removed"} <= actions
+    assert [x["action"] for x in rows if not x["ip"]] == []
+
+    moved = [x for x in rows if x["action"] == "device_child_set"][0]
+    assert json.loads(moved["old_value"]) == {"child": "dùng chung"}
+    assert json.loads(moved["new_value"]) == {"child": "ip-be@test.com"}
+
+
 # ---------- Hạn lưu 90 ngày và xóa dữ liệu của con ----------
 
 def iso(ts):

@@ -488,7 +488,7 @@ def add_device(d: DeviceIn, request: Request):
                 "INSERT INTO devices (device_id, owner_id) VALUES (?, ?)",
                 (d.device_id, user["id"]),
             )
-            audit(conn, user["id"], "device_added", d.device_id)
+            audit(conn, user["id"], "device_added", d.device_id, ip=client_ip(request))
     except sqlite3.IntegrityError:
         raise HTTPException(status_code=409, detail="Thiết bị đã được đăng ký")
     return {"device_id": d.device_id}
@@ -880,7 +880,7 @@ def create_pairing_code(request: Request):
             "INSERT INTO pairing_codes (code_hash, owner_id, expires_at) VALUES (?, ?, ?)",
             (hash_code(code), user["id"], time.time() + PAIRING_TTL),
         )
-        audit(conn, user["id"], "pairing_code_created")
+        audit(conn, user["id"], "pairing_code_created", ip=client_ip(request))
     return {"code": code, "expires_in_sec": PAIRING_TTL}
 ### Mã ghép đôi - End
 
@@ -898,7 +898,7 @@ def enroll(e: EnrollIn, request: Request):
         if ip_blocked(conn, bucket):
             raise HTTPException(status_code=429, detail="Nhập sai mã ghép đôi quá nhiều lần, đợi 15 phút")
     try:
-        return enroll_device(e)
+        return enroll_device(e, client_ip(request))
     except HTTPException as err:
         if err.status_code == 400:
             with db() as conn:  # giao dịch riêng: lần sai vẫn được lưu dù ghép đôi bị hủy
@@ -906,7 +906,7 @@ def enroll(e: EnrollIn, request: Request):
         raise
 
 
-def enroll_device(e: EnrollIn):
+def enroll_device(e: EnrollIn, ip=None):
     code_hash = hash_code(e.code.strip().upper())
     with db() as conn:
         # Một câu lệnh duy nhất vừa kiểm tra vừa đánh dấu "đã dùng",
@@ -928,7 +928,7 @@ def enroll_device(e: EnrollIn):
             )
         except sqlite3.IntegrityError:
             raise HTTPException(status_code=409, detail="Thiết bị đã được đăng ký")
-        audit(conn, owner_id, "device_paired", e.device_id)
+        audit(conn, owner_id, "device_paired", e.device_id, ip=ip)  # IP của máy con
         tokens = issue_tokens(conn, e.device_id)
     return {"paired": True, "device_id": e.device_id, **tokens}
 ### Ghép đôi - End
@@ -1228,7 +1228,8 @@ async def ws_agent(ws: WebSocket, device_id: str):
                 touch_device(conn, device_id)
                 owner = set_command_status(conn, command_id, device_id, status, detail)
                 if owner is not None and status in ("applied", "failed"):
-                    audit(conn, owner, f"command_{status}", f"{command_id} {detail}".strip())
+                    audit(conn, owner, f"command_{status}", f"{command_id} {detail}".strip(),
+                          ip=client_ip(ws))  # IP của máy con
     except WebSocketDisconnect:
         pass
     finally:
@@ -1264,7 +1265,8 @@ async def send_device_command(device_id: str, c: CommandIn, request: Request):
             conn, user["id"], device_id, c.type,
             c.minutes if c.type == "add_time" else None,
         )
-        audit(conn, user["id"], "command_created", f"{row['command_id']} {c.type} {device_id}")
+        audit(conn, user["id"], "command_created", f"{row['command_id']} {c.type} {device_id}",
+              ip=client_ip(request))
 
     # Máy đang nối thì gửi ngay; không thì lệnh nằm chờ trong sổ
     delivered = False
@@ -1567,6 +1569,12 @@ def set_device_child(device_id: str, d: DeviceChildIn, request: Request):
     """Gắn máy với một bé. Nhờ vậy dữ liệu theo đúng mô hình 1 phụ huynh : n trẻ : m thiết bị."""
     parent = current_user(request)
     with db() as conn:
+        # Tên bé đang gắn với máy, để nhật ký có cả giá trị cũ và mới
+        old = conn.execute(
+            "SELECT u.email FROM devices d LEFT JOIN users u ON u.id = d.child_id "
+            "WHERE d.device_id = ? AND d.owner_id = ?", (device_id, parent["id"]),
+        ).fetchone()
+        old_email = (old["email"] if old else None) or "dùng chung"
         email = "dùng chung"
         if d.child_id is not None:
             child = conn.execute(
@@ -1582,7 +1590,10 @@ def set_device_child(device_id: str, d: DeviceChildIn, request: Request):
         )
         if cur.rowcount == 0:
             raise HTTPException(status_code=404, detail="Không tìm thấy thiết bị")
-        audit(conn, parent["id"], "device_child_set", f"{device_id} -> {email}", ip=client_ip(request))
+        audit(conn, parent["id"], "device_child_set", f"{device_id}: {old_email} -> {email}",
+              ip=client_ip(request),
+              old_value=json.dumps({"child": old_email}, ensure_ascii=False),
+              new_value=json.dumps({"child": email}, ensure_ascii=False))
     return {"device_id": device_id, "child_id": d.child_id}
 
 
