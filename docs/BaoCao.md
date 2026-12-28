@@ -297,8 +297,6 @@ Các hạn chế dưới đây được ghi nhận từ số đo, phép thử th
 - M3 phát hiện tài khoản không nâng quyền ghi được file `hosts` và file agent trong thư mục thử trên ổ D:. Bản cài trong Program Files, ACL của thư mục dữ liệu và khả năng bảo vệ service cần thử bằng tài khoản trẻ riêng. Khóa HMAC dùng chung còn nằm trên máy trẻ; hướng sau là chữ ký khóa công khai để agent chỉ giữ khóa kiểm tra.
 - Báo cáo hoạt động còn tính cả ứng dụng chạy nền và truy vấn DNS nền. Sự kiện chưa gửi được giữ lại kể cả khi quá thời hạn lưu thông thường. Khi xóa dữ liệu lúc agent ngoại tuyến, còn nguy cơ heartbeat gửi sự kiện cũ trước khi nhận `wipe_data`; cần cùng Trình thử và chốt cách xử lý. Ngân sách theo nhóm ứng dụng và gỡ cài đặt bằng mật khẩu phụ huynh chưa làm.
 
-Trước khi nộp, nhóm cần chụp Hình 3.2, 3.3; thử F1, F2, F5 và M3 mục 5/6/7 bằng môi trường phù hợp; đo M4/M5 qua Wi-Fi và chốt cách xử lý khi mất biểu tượng khay. Checklist cùng vị trí ghi bằng chứng nằm trong [bàn giao phần Trí](TRI-BAN-GIAO.md). Những mục còn trống được giữ trạng thái chưa thử.
-
 ---
 
 ## CHƯƠNG 6. PHÂN CÔNG, ĐÓNG GÓP VÀ KHAI BÁO AI *(Duy gom — 1 trang)*
