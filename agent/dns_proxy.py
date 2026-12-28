@@ -211,6 +211,11 @@ class DnsProxy:
         self.on_blocked = on_blocked    # hàm gọi lại khi chặn: on_blocked(domain, rule, category)
         self.rules = ({}, set(), {})    # gán cả bộ 1 lần -> luồng khác không thấy nửa cũ nửa mới
         self.query_log = deque(maxlen=10000)  # (ts, domain, qtype, action), agent lấy ra ghi SQLite
+        # Lệnh wipe_data tới giữa lúc 1 query đang xử lý (chờ DNS thật tới vài giây): _wipes tăng lên thì
+        # query bắt đầu trước đó thuộc dữ liệu đã xóa, không được ghi lại nữa.
+        self._wipes = 0
+        self._log_lock = threading.Lock()        # chỉ giữ trong lúc sửa query_log: ghi SQLite không làm chậm DNS
+        self.activity_lock = threading.RLock()   # agent giữ khi ghi hoặc xóa dữ liệu hoạt động (agent_service.py)
         self._servers = []
 
     def set_rules(self, blocked, allowed, rewrites):
@@ -230,21 +235,27 @@ class DnsProxy:
             domain, qtype, question_end = parse_question(packet)
         except IndexError:
             return None  # gói DNS hỏng -> bỏ
+        wipes = self._wipes
         verdict = self.decide(domain)
         safe_target = self.rules[2].get(domain)
         if verdict:
             rule, category = verdict
-            log.info("CHẶN %s (luật %s, nhóm %s)", domain, rule, category)
-            if self.on_blocked:
-                self.on_blocked(domain, rule, category)
+            with self.activity_lock:
+                if wipes == self._wipes:
+                    log.info("CHẶN %s (luật %s, nhóm %s)", domain, rule, category)
+                    if self.on_blocked:
+                        self.on_blocked(domain, rule, category)
             action, reply = "block", build_response(packet, question_end, rcode=3)
         elif safe_target:
             action, reply = "safesearch", self.safesearch_reply(packet, qtype, question_end, safe_target)
         else:
             action, reply = "allow", self.forward(packet)
         # Chỉ thêm vào hàng chờ trong RAM (rất nhanh); agent ghi xuống SQLite theo lô mỗi giây
-        self.query_log.append((datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                               domain, QTYPE_NAMES.get(qtype, str(qtype)), action))
+        row = (datetime.now(timezone.utc).isoformat(timespec="seconds"),
+               domain, QTYPE_NAMES.get(qtype, str(qtype)), action)
+        with self._log_lock:
+            if wipes == self._wipes:
+                self.query_log.append(row)
         return reply
 
     def safesearch_reply(self, packet, qtype, question_end, target):
@@ -295,6 +306,12 @@ class DnsProxy:
         while self.query_log:
             items.append(self.query_log.popleft())
         return items
+
+    def forget_queries(self):
+        """wipe_data: bỏ truy vấn đang chờ ghi và truy vấn đang xử lý dở. Agent gọi khi đang giữ activity_lock."""
+        with self._log_lock:
+            self._wipes += 1
+            self.query_log.clear()
 
     def start(self):
         """Mở 2 socket UDP: 127.0.0.1:53 (IPv4) và [::1]:53 (IPv6).

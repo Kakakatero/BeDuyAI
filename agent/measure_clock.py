@@ -6,8 +6,9 @@ Agent gửi nhịp tim HTTP tới server giả cũng ở 127.0.0.1 và đọc gi
 Giao thức: HTTP.
 
 Cách thử:
-  - Chạy agent thật trong tiến trình riêng (quota mặc định 60 phút ngày thường, 120 phút cuối tuần, dữ liệu ở
-    thư mục tạm), script đóng vai Tray UI báo trẻ đang dùng máy (idle=0) nên agent đếm liên tục.
+  - Chạy agent thật trong tiến trình riêng (server giả đặt quota 60 phút ngày thường, 120 phút cuối tuần để thấy
+    được nếu đổi ngày làm đổi hạn mức; dữ liệu ở thư mục tạm), script đóng vai Tray UI báo trẻ đang dùng máy
+    (idle=0) nên agent đếm liên tục.
   - Server giả gửi header Date theo giờ thật, đóng vai máy chủ đặt ở máy khác. Không dùng server thật được:
     chạy chung một máy thì đổi giờ Windows là giờ của server cũng đổi theo.
   - Đổi giờ Windows bằng lệnh Set-Date của PowerShell, mốc tính theo giờ thật (không cộng dồn):
@@ -21,9 +22,12 @@ Kết quả: docs/measurements/m6_clock_<ngày giờ>.csv (từng bước) và .
 """
 
 import csv
+import hashlib
+import hmac
 import json
 import os
 import platform
+import secrets
 import shutil
 import socket
 import subprocess
@@ -38,6 +42,7 @@ from pathlib import Path
 
 import httpx
 
+from agent_service import AGENT_DIR, canonical_json
 from measure_dns import OUT_DIR
 from measure_resources import free_port
 from measure_with_server import kill_tree, wait_for
@@ -45,6 +50,11 @@ from measure_with_server import kill_tree, wait_for
 # (tên bước, giờ máy đặt thành = giờ thật + độ lệch, số giây dùng máy sau khi đổi)
 STEPS = [("bắt đầu", None, 20), ("lùi 3 giờ", timedelta(hours=-3), 50),
          ("lùi về hôm qua", timedelta(days=-1), 10), ("tiến sang ngày mai", timedelta(days=1), 10)]
+
+
+KEY = secrets.token_hex(32)  # khóa ký chỉ dùng cho lần đo này
+POLICY = {**json.loads((AGENT_DIR / "config.json").read_text("utf-8"))["default_policy"],
+          "policy_version": 1, "quota_minutes": {"weekday": 60, "weekend": 120}}
 
 
 class OtherMachineServer(BaseHTTPRequestHandler):
@@ -56,7 +66,8 @@ class OtherMachineServer(BaseHTTPRequestHandler):
 
     def reply(self):
         self.rfile.read(int(self.headers.get("Content-Length") or 0))
-        body = json.dumps({"access_token": "a", "refresh_token": "r", "policy": {"policy_version": 0}}).encode()
+        body = json.dumps({"access_token": "a", "refresh_token": "r", "policy": POLICY, "signature": hmac.new(
+            KEY.encode(), canonical_json(POLICY), hashlib.sha256).hexdigest()}).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -88,7 +99,8 @@ def main():
     threading.Thread(target=server.serve_forever, daemon=True).start()
     child = subprocess.Popen([sys.executable, "measure_with_server.py", "--agent",
                               f"http://127.0.0.1:{server.server_port}", "win-m6", "K7M2QX4P", str(dns_port), str(api_port)],
-                             cwd=Path(__file__).parent, env={**os.environ, "BEDUYAI_DATA_DIR": str(data_dir)})
+                             cwd=Path(__file__).parent,
+                             env={**os.environ, "BEDUYAI_DATA_DIR": str(data_dir), "BEDUYAI_POLICY_KEY": KEY})
 
     def status():
         token = (data_dir / "local_token").read_text("utf-8").strip()

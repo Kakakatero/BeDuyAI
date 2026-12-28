@@ -10,7 +10,7 @@
   "default_policy": {
     "policy_version": 0,
     "child_id": null,
-    "quota_minutes": {"weekday": 60, "weekend": 120},
+    "quota_minutes": {"weekday": 120, "weekend": 120},
     "schedule": null,
     "blocked_categories": ["social", "game", "adult", "gambling", "shopping", "streaming"],
     "extra_blocked_domains": [],

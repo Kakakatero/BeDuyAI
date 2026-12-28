@@ -185,3 +185,89 @@ def test_app_start_and_stop_with_duration():
     assert track_apps(running, {"chrome.exe"}, 0) == (["chrome.exe"], [])
     assert track_apps(running, {"chrome.exe", "zalo.exe"}, 10) == (["zalo.exe"], [])
     assert track_apps(running, {"zalo.exe"}, 70) == ([], [("chrome.exe", 70)])
+
+
+# ---------- ân hạn đủ 60 giây ----------
+def quota_of(minutes):
+    return {**POLICY, "quota_minutes": {"weekday": minutes, "weekend": minutes}}
+
+
+def run_ticks(quota, policy, times, active=True):
+    """Tick tại từng thời điểm trong `times`, trả về {thời điểm: trạng thái}."""
+    states = {}
+    for t in times:
+        quota.tick(policy, active, MONDAY, t)
+        states[t] = quota.state
+    return states
+
+
+def test_grace_is_exactly_60_seconds_after_3_minute_quota(cache):
+    quota = QuotaManager(cache)
+    states = run_ticks(quota, quota_of(3), range(0, 242))
+    assert {t: states[t] for t in (179, 180, 181, 239, 240, 241)} == {
+        179: "warning", 180: "grace", 181: "grace", 239: "grace", 240: "locked", 241: "locked"}
+    assert quota.used == 180
+
+
+def test_time_past_the_quota_goes_to_grace(cache):
+    """Tick không đều: nhịp 178 -> 182 có 2 giây thuộc quota, 2 giây thuộc ân hạn. Khóa ở giây 240."""
+    quota = QuotaManager(cache)
+    run_ticks(quota, quota_of(3), list(range(0, 179)) + [182])
+    assert (quota.used, quota.grace_used, quota.state) == (180, 2, "grace")
+    states = run_ticks(quota, quota_of(3), [185, 190, 194, 199, 204, 209, 214, 219, 224, 229, 234, 239, 240])
+    assert (states[239], states[240]) == ("grace", "locked")
+
+
+def test_grace_starts_when_parent_lowers_the_limit(cache):
+    """Bố mẹ giảm hạn mức xuống dưới số đã dùng: ân hạn tính từ lúc luật mới có hiệu lực, không tính giây trước đó."""
+    quota = QuotaManager(cache)
+    run_ticks(quota, quota_of(60), range(0, 301))
+    states = run_ticks(quota, quota_of(3), range(301, 362))
+    assert (states[301], states[360], states[361]) == ("grace", "grace", "locked")
+
+
+def test_add_time_during_grace_gives_a_full_new_grace(cache):
+    quota = QuotaManager(cache)
+    run_ticks(quota, quota_of(3), range(0, 201))  # đang ân hạn được 20 giây
+    assert quota.state == "grace"
+    quota.add_time(60)
+    states = run_ticks(quota, quota_of(3), range(201, 322))
+    assert (states[201], states[259], states[260], states[319], states[320]) == (
+        "warning", "warning", "grace", "grace", "locked")
+    assert quota.used == 240  # 20 giây ân hạn trước đó không bị tính vào giờ dùng
+
+
+def test_failed_add_time_does_not_stretch_grace(cache):
+    """Lệnh cộng giờ thất bại (không ghi được ổ đĩa) ở giây 239: vẫn khóa đúng giây 240."""
+    quota = QuotaManager(cache)
+    run_ticks(quota, quota_of(3), range(0, 240))
+    cache._db.execute("PRAGMA query_only = ON")
+    with pytest.raises(Exception):
+        quota.add_time(60)
+    cache._db.execute("PRAGMA query_only = OFF")
+    assert run_ticks(quota, quota_of(3), [240]) == {240: "locked"}
+
+
+def test_parent_lock_during_grace_is_immediate(cache):
+    quota = QuotaManager(cache)
+    run_ticks(quota, quota_of(3), range(0, 201))
+    quota.lock_now()
+    quota.tick(quota_of(3), now=MONDAY, mono=201)
+    assert (quota.state, quota.reason) == ("locked", "parent")
+
+
+def test_leaving_schedule_during_grace_locks_immediately(cache):
+    quota = QuotaManager(cache)
+    run_ticks(quota, quota_of(3), range(0, 201))
+    quota.tick({**quota_of(3), "schedule": ["0" * 48] * 7}, now=MONDAY, mono=201)
+    assert (quota.state, quota.reason) == ("locked", "schedule")
+
+
+def test_add_time_during_grace_that_is_still_not_enough(cache):
+    """Hạn mức bị giảm nhiều hơn số phút cộng thêm: vẫn hết giờ, nhưng được đủ 60 giây ân hạn mới."""
+    quota = QuotaManager(cache)
+    run_ticks(quota, quota_of(60), range(0, 601))
+    run_ticks(quota, quota_of(3), range(601, 641))
+    quota.add_time(60)  # hạn mức 240 giây, đã dùng 600 giây
+    states = run_ticks(quota, quota_of(3), range(644, 706))  # nhịp đầu tới trễ 4 giây
+    assert (states[644], states[703], states[704]) == ("grace", "grace", "locked")

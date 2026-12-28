@@ -44,6 +44,8 @@ Các ô dưới đây chưa được đánh dấu hoàn thành. Hướng dẫn c
 
 - Với Trình: mục 2 ASVS trong `THREATMODEL.md` còn ghi CSRF/rate limit cần bổ sung, TLS/pinning và AES-GCM đang hoàn thiện, trong khi bảng STRIDE và mã hiện tại đã có các phần này. Nhờ Trình cập nhật theo kiểm chứng phía server; giữ riêng việc chưa thử HTTPS/WSS hai máy. Phần `GIAO-TIEP-AGENT.md` mục 9, 10 cũng còn mô tả cũ về WebSocket, TLS, heartbeat và câu hỏi Trí đã trả lời trong README agent.
 - Với Trình: M4/M5 cũ gọi API trực tiếp và kết thúc phép khóa ở `state=locked`; không dùng làm bằng chứng màn hình Windows đã khóa hoặc SCM đã tự phục hồi. Cần cùng thử thêm xóa dữ liệu khi agent ngoại tuyến.
+- Với Trình: `GIAO-TIEP-AGENT.md` mục 5 ghi khi `policy_version` bằng 0 thì agent giữ luật mặc định trong `config.json`. Bản agent mới nhận theo nội dung server trả, kể cả ở phiên bản 0, và mặc định của agent đã đổi thành 120 phút cho khớp `load_policy`. Nhờ Trình sửa câu này. Đổi mặc định ở server thì đổi cả `agent/config.json`.
+- Với Trình: khi agent chưa báo xóa xong, server lọc sự kiện cũ theo `ts` của máy trẻ. Đồng hồ máy trẻ chạy nhanh hơn giờ thật thì sự kiện cũ vẫn được lưu. Cần chốt có xử lý thêm ở server không, ví dụ bỏ sự kiện có `ts` ở tương lai trong lúc lệnh xóa còn chờ.
 - Với Duy: bảng 2.1 của báo cáo còn dòng thay miền giả người lớn là chưa làm, trong khi đã thay và đo F2 ngày 28/12; việc còn lại là chốt nhóm và phạm vi tập thử. Duy cập nhật bảng tổng hợp sau demo và phần 4.3 sau khi nhóm chốt hành vi mất Tray.
 - Với Duy: `docs/AI_USAGE.md` đang ghi kết quả Codex trước là 64 test và phần báo cáo mới có nháp 3.3/4.2. Đợt này đã chạy đủ 71 test và bổ sung 5.2/5.4, M3/M4.3/M5; chi tiết nằm trong `agent/AI_USAGE.md`. Nhờ Duy cập nhật file khai báo chung khi gom bài.
 

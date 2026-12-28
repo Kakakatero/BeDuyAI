@@ -79,6 +79,12 @@ class AppMonitor:
         self._hash_cache[path] = (st.st_mtime_ns, st.st_size, digest)
         return digest
 
+    def forget(self):
+        """wipe_data: quên app đã chạy trước lúc xóa. App nào còn mở thì lần quét sau ghi app_start như lúc
+        agent vừa khởi động, nên app_stop của nó không tính số giây trước lúc xóa."""
+        self._hash_cache.clear()
+        self.running.clear()
+
     def scan(self, policy, mono=None):
         """Quét tiến trình trong phiên đăng nhập đang dùng: đóng ứng dụng bị chặn, ghi nhận app mở/tắt.
 

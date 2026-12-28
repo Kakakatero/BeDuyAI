@@ -56,23 +56,31 @@ class LocalCache:
         return json.loads(row[0]) if row else default
 
     def set(self, key, value):
+        self.set_many({key: value})
+
+    def set_many(self, values):
+        """Ghi nhiều khóa trong 1 giao dịch: mất điện giữa chừng thì lưu hết hoặc không lưu gì."""
         with self._lock, self._db:  # "with self._db" = commit khi xong, rollback nếu lỗi
-            self._db.execute(
-                "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
-                (key, json.dumps(value, ensure_ascii=False)),
-            )
+            self._put(values)
+
+    def _put(self, values):
+        self._db.executemany(
+            "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+            [(key, json.dumps(value, ensure_ascii=False)) for key, value in values.items()],
+        )
 
     # ---------- events: hàng đợi sự kiện ----------
-    def add_event(self, device_id, policy, event_type, subject, duration_sec=0):
+    def add_event(self, device_id, policy, event_type, subject, duration_sec=0, ts=None):
         """Tạo 1 sự kiện đúng 7 trường của đề + event_id để chống trùng.
 
         subject = tên ứng dụng hoặc tên miền (vd "facebook.com"), KHÔNG phải URL đầy đủ.
+        ts = lúc việc đó xảy ra, bỏ trống là ngay bây giờ.
         """
         if event_type not in EVENT_TYPES:
             raise ValueError(f"Loại sự kiện không có trong đề: {event_type}")
         event = {
             "event_id": str(uuid.uuid4()),  # mã ngẫu nhiên duy nhất, server dùng để bỏ bản gửi lặp
-            "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "ts": ts or datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "device_id": device_id,
             "child_id": policy.get("child_id"),
             "type": event_type,
@@ -129,15 +137,18 @@ class LocalCache:
                 "DELETE FROM events WHERE sent IN (1, 2) AND json_extract(body, '$.ts') < ?", (cutoff,)
             )
 
-    def wipe_activity(self):
+    def wipe_activity(self, also_save=None):
         """Lệnh wipe_data của bố mẹ: xóa HẾT sự kiện (kể cả chưa gửi) và log DNS. Trả về (số sự kiện, số dòng DNS).
 
         Xóa cả sự kiện chưa gửi: nếu giữ, lúc có mạng lại agent gửi lên và dữ liệu cũ quay về server.
         Giữ bảng kv (policy, token, bộ đếm quota): xóa bộ đếm thì trẻ được dùng lại từ đầu ngày.
+        also_save: khóa kv ghi cùng giao dịch (danh sách lệnh đã làm). Ghi riêng mà agent bị tắt ở giữa thì
+          server gửi lại lệnh và agent xóa luôn hoạt động mới.
         """
         with self._lock, self._db:
             events = self._db.execute("DELETE FROM events").rowcount
             dns_rows = self._db.execute("DELETE FROM dns_log").rowcount
+            self._put(also_save or {})
         return events, dns_rows
 
     def close(self):

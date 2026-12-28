@@ -28,6 +28,7 @@ import json
 import logging
 import os
 import secrets
+import sqlite3
 import ssl
 import sys
 import threading
@@ -65,6 +66,7 @@ NOTICE_REPEAT = 60      # cùng 1 miền bị chặn chỉ báo lại sau 60 gi�
 APP_SCAN_SEC = 2        # quét tiến trình mỗi 2 giây
 PRUNE_SEC = 3600        # mỗi giờ xóa dữ liệu cũ 1 lần
 KEEP_DAYS = 90          # đề F3: lưu hoạt động 90 ngày rồi tự xóa
+DONE_COMMANDS = 5000    # nhớ 5000 mã lệnh khẩn gần nhất để không làm lại (server giữ lệnh 90 ngày: ~55 lệnh/ngày)
 QUERY_REPEAT = 600      # 1 trang web hỏi DNS hàng chục lần -> mỗi tên miền chỉ ghi domain_query 1 lần / 10 phút
 CLOCK_WARN_SEC = 300    # đồng hồ Windows lệch giờ server quá 5 phút -> cảnh báo (đề M6)
 REQUEST_REPEAT = 300    # trẻ bấm "Xin thêm giờ" liên tục -> chỉ gửi 1 yêu cầu / 5 phút
@@ -83,10 +85,14 @@ def canonical_json(policy):
     return json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
 
 
-def check_new_policy(body, key, current_version):
+def check_new_policy(body, key, current_version, current=None):
     """Kiểm tra policy server gửi về.
 
     Trả về policy mới nếu cần áp dụng, None nếu không đổi phiên bản.
+    current = policy đang áp dụng, chỉ dùng để so nội dung ở phiên bản 0. Phiên bản 0 là mặc định của server
+    khi bố mẹ chưa lưu luật lần nào: nội dung đổi theo bản server mà số vẫn là 0, nên khác nội dung thì phải
+    nhận, nếu không agent chạy số phút khác số Dashboard hiện. Từ phiên bản 1, server tăng số sau mỗi lần
+    bố mẹ lưu: cùng số mà khác nội dung chỉ có thể là gói của gia đình khác bị gửi lại -> bỏ qua.
     Ném ValueError nếu policy không hợp lệ -> giữ nguyên policy cũ.
     Toàn vẹn: server ký HMAC-SHA256(khóa bí mật, policy). Ai sửa policy trên đường truyền
     mà không có khóa thì không tạo được chữ ký đúng.
@@ -94,7 +100,8 @@ def check_new_policy(body, key, current_version):
     policy = body.get("policy") if isinstance(body, dict) else None
     if not isinstance(policy, dict) or not isinstance(policy.get("policy_version"), int):
         raise ValueError("thiếu policy hoặc policy_version")
-    if policy["policy_version"] <= current_version:
+    new_default = policy["policy_version"] == current_version == 0 and current is not None and policy != current
+    if policy["policy_version"] <= current_version and not new_default:
         return None  # cùng phiên bản, hoặc cũ hơn (có thể là gói cũ bị gửi lại) -> giữ nguyên
     verify_hmac(policy, body.get("signature"), key)
     quota = policy.get("quota_minutes")
@@ -216,7 +223,8 @@ class Agent:
         self.token = secrets.token_hex(16)  # token cục bộ, Tray UI phải gửi kèm khi hỏi trạng thái
         self.stop_event = threading.Event()
         self.ws = WsClient(ws_url(self.config["server_url"], self.config["device_id"]),
-                           self.ssl_context, self.handle_command, self.stop_event, self.link.access_token)
+                           self.ssl_context, self.handle_command, self.stop_event, self.link.access_token,
+                           self.sync_clock)
         self._notice_ids = itertools.count(1)
         self.notice = {"id": 0, "text": ""}
         self.last_blocked = None
@@ -228,6 +236,7 @@ class Agent:
         self._os_locked_at = self._tray_started_at = float("-inf")
         self._last_query = {}      # tên miền cấp hai -> lần cuối ghi domain_query (monotonic)
         self._last_request = None  # lần cuối trẻ xin thêm giờ (monotonic)
+        self._scan_lock = threading.Lock()  # đang quét app: wipe_data phải chờ quét và ghi xong
         self._api = None
 
     # ---------- tiện ích ----------
@@ -235,8 +244,8 @@ class Agent:
         """Đặt 1 thông báo mới; Tray UI thấy id đổi sẽ hiện thông báo cho trẻ."""
         self.notice = {"id": next(self._notice_ids), "text": text}
 
-    def add_event(self, event_type, subject, duration_sec=0):
-        self.cache.add_event(self.config["device_id"], self.policy, event_type, subject, duration_sec)
+    def add_event(self, event_type, subject, duration_sec=0, ts=None):
+        self.cache.add_event(self.config["device_id"], self.policy, event_type, subject, duration_sec, ts)
 
     def status(self):
         return {
@@ -248,6 +257,7 @@ class Agent:
         }
 
     # ---------- DNS proxy gọi khi chặn 1 miền ----------
+    # dns_proxy.py đang giữ activity_lock khi gọi hàm này, nên không chen ngang wipe_data được
     def on_domain_blocked(self, domain, rule, category):
         now = time.monotonic()
         if now - self._last_notice_by_rule.get(rule, -NOTICE_REPEAT) < NOTICE_REPEAT:
@@ -265,27 +275,33 @@ class Agent:
         rows = [(ts, domain, qtype, action)]. subject = tên miền cấp hai, vd "youtube.com".
         """
         now = time.monotonic() if now is None else now
-        for _, domain, _, action in rows:
+        for ts, domain, _, action in rows:
             # Miền bị chặn đã có sự kiện blocked_domain; bỏ tên nội bộ (không có dấu chấm) và tra ngược IP
             if action == "block" or "." not in domain or domain.endswith(".arpa"):
                 continue
             site = second_level(domain)
             if now - self._last_query.get(site, -QUERY_REPEAT) >= QUERY_REPEAT:
                 self._last_query[site] = now
-                self.add_event("domain_query", site)
+                # Giờ lúc hỏi DNS, không phải lúc ghi: bố mẹ bấm xóa ở giữa thì server vẫn nhận ra là dữ liệu cũ
+                self.add_event("domain_query", site, ts=ts)
 
     def request_time(self):
         """Trẻ bấm "Xin thêm giờ" ở Tray UI -> sự kiện unlock_request, bố mẹ thấy trên web."""
         now = time.monotonic()
-        if self._last_request is not None and now - self._last_request < REQUEST_REPEAT:
-            return "Con vừa xin rồi, đợi bố mẹ trả lời nhé."
-        self._last_request = now
-        self.add_event("unlock_request", "Xin thêm 15 phút")
+        with self.dns.activity_lock:
+            if self._last_request is not None and now - self._last_request < REQUEST_REPEAT:
+                return "Con vừa xin rồi, đợi bố mẹ trả lời nhé."
+            self._last_request = now
+            self.add_event("unlock_request", "Xin thêm 15 phút")
         return "Đã gửi lời xin thêm giờ cho bố mẹ (tới nơi trong khoảng 1 phút)."
 
     # ---------- giám sát ứng dụng ----------
     def scan_apps(self):
         """Đóng ứng dụng bị chặn và giải thích cho trẻ vì sao; ghi lại app mở/tắt cho báo cáo."""
+        with self._scan_lock:
+            self._scan_apps()
+
+    def _scan_apps(self):
         closed, started, stopped = self.apps.scan(self.policy)
         if self.tray_visible():  # không thấy biểu tượng thì không ghi app trẻ dùng (vẫn chặn app bên dưới)
             for name in started:
@@ -316,6 +332,11 @@ class Agent:
             self.cache.add_dns_log(queries)
             self.log_domain_queries(queries)
 
+    def save_dns_queries(self):
+        """Lấy truy vấn đang chờ trong RAM rồi ghi SQLite, liền 1 mạch: wipe_data không chen vào giữa được."""
+        with self.dns.activity_lock:
+            self.log_dns(self.dns.drain_queries())
+
     def child_is_active(self):
         """Trẻ có đang dùng máy không? Quyết định có cộng giờ hay không."""
         if self.tray_visible():
@@ -344,6 +365,10 @@ class Agent:
             run_in_user_session(TRAY_COMMAND)
 
     def tick(self):
+        with self.dns.activity_lock:  # sự kiện quota_warning, locked cũng là dữ liệu hoạt động
+            self._tick()
+
+    def _tick(self):
         old_state = self.quota.state
         for event_type, subject, duration in self.quota.tick(self.policy, self.child_is_active(), self.clock.now()):
             self.add_event(event_type, subject, duration)
@@ -370,6 +395,8 @@ class Agent:
           -> Ethernet/Wi-Fi (tầng 2, 1) -> switch/router trong LAN.
         Heartbeat thành công = có mạng -> gửi luôn các sự kiện đang xếp hàng (POST /agent/events).
         """
+        # Đọc TRƯỚC khi hỏi server: ghép đôi xong giữa chừng thì gói đang về vẫn là của gia đình cũ
+        just_paired = self.cache.get("just_paired", False)
         try:
             body = self.fetch_policy()
         except SERVER_ERRORS as e:
@@ -379,12 +406,14 @@ class Agent:
             return  # offline: offline_handler đã ghi log, tiếp tục dùng policy trong cache
         self.check_clock()
         try:
-            new_policy = check_new_policy(body, self.policy_key, self.policy.get("policy_version", 0))
+            # Vừa ghép đôi: gói đầu tiên có chữ ký đúng được nhận dù phiên bản thấp hơn (policy của gia đình cũ)
+            version = -1 if just_paired else self.policy.get("policy_version", 0)
+            new_policy = check_new_policy(body, self.policy_key, version, self.policy)
         except ValueError as e:
             log.error("Từ chối policy từ server: %s", e)
         else:
             if new_policy:
-                self.apply_policy(new_policy)
+                self.apply_policy(new_policy, just_paired)
                 # Lần GET vừa rồi còn báo applied_version cũ -> hỏi lại ngay để server (và web
                 # bố mẹ) biết đã áp bản mới, không phải chờ 60 giây tới heartbeat sau
                 try:
@@ -397,14 +426,18 @@ class Agent:
             log.warning("Gửi sự kiện lỗi: %s -> vẫn giữ trong hàng đợi, lần sau gửi lại", e)
 
     def check_clock(self):
-        """Đề M6: mỗi nhịp tim đối chiếu đồng hồ Windows với giờ server.
+        """Đề M6: mỗi nhịp tim đối chiếu đồng hồ Windows với giờ server."""
+        self.sync_clock(self.link.server_date)
+
+    def sync_clock(self, date_header):
+        """Đặt lại mốc giờ server. Nhịp tim gọi (qua check_clock) và websocket_client.py gọi lúc vừa kết nối.
 
         Giờ server lấy ở header "Date" của HTTP response (tầng 7), chính xác tới giây. Quota và lịch dùng
         giờ này (ServerClock), nên trẻ đổi giờ Windows cũng không được thêm giờ.
         Header Date không có chữ ký HMAC: chạy http:// thì máy khác trong LAN sửa được, chạy https:// thì không.
         """
         try:
-            server_utc = parsedate_to_datetime(self.link.server_date).replace(tzinfo=timezone.utc)  # HTTP luôn ghi giờ GMT
+            server_utc = parsedate_to_datetime(date_header).replace(tzinfo=timezone.utc)  # HTTP luôn ghi giờ GMT
         except (TypeError, ValueError):
             return  # không có hoặc sai dạng -> giữ mốc cũ
         self.clock.sync(server_utc)
@@ -420,13 +453,17 @@ class Agent:
         path = (f"/agent/policy?device_id={quote(self.config['device_id'])}"
                 f"&applied_version={self.policy.get('policy_version', 0)}")
         # Đề mục 4.3: nhịp tim gửi kèm quota đã dùng. usage_day là ngày bộ đếm đang đếm (giờ Việt Nam).
-        if self.quota.day:
-            path += f"&used_sec={int(self.quota.used)}&usage_day={self.quota.day}"
+        day, used = self.quota.usage()
+        if day:
+            path += f"&used_sec={int(used)}&usage_day={day}"
         return self.link.call("GET", path)
 
-    def apply_policy(self, policy):
+    def apply_policy(self, policy, just_paired=False):
         self.policy = policy
-        self.cache.set("policy", policy)  # lưu lại để dùng khi mất mạng hoặc khởi động lại
+        save = {"policy": policy}  # lưu lại để dùng khi mất mạng hoặc khởi động lại
+        if just_paired:  # đã nhận gói đầu tiên của gia đình mới -> từ đây lại so phiên bản như thường
+            save["just_paired"] = False
+        self.cache.set_many(save)
         self.dns.set_rules(*build_rules(policy, self.categories, self.bypass["domains"]))
         flush_dns_cache()  # quên địa chỉ các trang vừa bị chặn
         log.info("Đã áp dụng policy phiên bản %s", policy["policy_version"])
@@ -440,29 +477,52 @@ class Agent:
         if command["command_id"] in done:
             # Server gửi lại lệnh cũ (vd sau khi kết nối lại) -> không cộng giờ 2 lần
             return "lệnh này đã áp dụng trước đó"
+        mark_done = {"done_commands": (done + [command["command_id"]])[-DONE_COMMANDS:]}
         if command.get("type") == "lock_now":
-            self.quota.lock_now()  # tick() kế tiếp (<= 1 giây) chuyển sang "locked", Tray UI khóa màn hình
+            # tick() kế tiếp (<= 1 giây) chuyển sang "locked", Tray UI khóa màn hình
+            self.quota.lock_now(self.clock.now(), mark_done)
             detail = "đã khóa máy"
         elif command.get("type") == "add_time":
             minutes = command.get("minutes", 15)
             if not isinstance(minutes, int) or not 1 <= minutes <= 240:
                 raise ValueError("minutes phải là số nguyên từ 1 đến 240")
-            self.quota.add_time(minutes * 60)
-            self.add_event("override_granted", "add_time", minutes * 60)
+            self.quota.add_time(minutes * 60, self.clock.now(), mark_done)
+            try:
+                self.add_event("override_granted", "add_time", minutes * 60)
+            except sqlite3.Error:  # giờ đã cộng rồi: báo "failed" thì bố mẹ bấm lại, thành cộng 2 lần
+                log.exception("Đã cộng giờ nhưng không ghi được sự kiện override_granted")
             self.notify(f"Bố mẹ vừa cho thêm {minutes} phút.")
             detail = f"đã cộng {minutes} phút"
             if not in_schedule(self.policy, self.clock.now()):
                 detail += " nhưng đang ngoài khung giờ được dùng nên máy vẫn khóa"
         elif command.get("type") == "wipe_data":
             # Bố mẹ bấm "Xóa dữ liệu của con" trên web: server đã xóa phần của server, agent xóa bộ đệm trên máy
-            events, dns_rows = self.cache.wipe_activity()
-            self.clear_log()
-            self.notify("Bố mẹ vừa xóa lịch sử dùng máy (sự kiện, nhật ký DNS) trên máy này.")
+            events, dns_rows = self.wipe_activity(mark_done)
             detail = f"đã xóa {events} sự kiện và {dns_rows} dòng nhật ký DNS trên máy"
         else:
             raise ValueError(f"không hỗ trợ lệnh {command.get('type')!r}")
-        self.cache.set("done_commands", (done + [command["command_id"]])[-200:])
         return detail
+
+    def wipe_activity(self, mark_done):
+        """Xóa dữ liệu hoạt động ở cả 3 chỗ: RAM, SQLite, agent.log. Trả về (số sự kiện, số dòng DNS) đã xóa.
+
+        Các luồng khác đang cầm dữ liệu cũ thì phải ghi/gửi xong trước (chờ khóa), hoặc bị bỏ (forget_queries).
+        Nhờ vậy khi hàm này trả về, không còn đường nào để dữ liệu cũ quay lại SQLite, RAM hay server.
+        Luôn lấy khóa theo thứ tự gửi sự kiện -> quét app -> ghi hoạt động, nên không kẹt lẫn nhau (deadlock).
+        SQLite xóa sau cùng, chung giao dịch với mark_done: có mã lệnh trong danh sách là mọi thứ đã xóa xong.
+        Giữ nguyên: token, policy, bộ đếm quota, danh sách lệnh đã làm (bảng kv).
+        """
+        with self.link.flush_lock, self._scan_lock, self.dns.activity_lock:
+            self.dns.forget_queries()
+            self.apps.forget()
+            self.last_blocked = None
+            self._last_request = None
+            self._last_query.clear()
+            self._last_notice_by_rule.clear()
+            self.clear_log()
+            counts = self.cache.wipe_activity(mark_done)
+            self.notify("Bố mẹ vừa xóa lịch sử dùng máy (sự kiện, nhật ký DNS) trên máy này.")
+        return counts
 
     def clear_log(self):
         """wipe_data: agent.log có dòng "CHẶN <tên miền>" và tên app đã đóng -> xóa cùng dữ liệu hoạt động."""
@@ -509,14 +569,13 @@ class Agent:
                 try:
                     self.tick()
                     self.guard_tray()
-                    self.log_dns(self.dns.drain_queries())
+                    self.save_dns_queries()
                 except Exception:
                     log.exception("Lỗi không mong đợi khi đếm giờ / ghi log DNS")
         finally:
             self.stop_event.set()
             self.quota.save()
-            if self.tray_visible():
-                self.cache.add_dns_log(self.dns.drain_queries())
+            self.save_dns_queries()
             self._api.shutdown()
             self.dns.stop()
             self.cache.close()

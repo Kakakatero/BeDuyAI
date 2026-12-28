@@ -36,6 +36,7 @@ Chống trùng sự kiện:
 import http.client
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -73,6 +74,9 @@ class OfflineHandler:
         self.server_date = None    # header Date của lần trả lời gần nhất, để đối chiếu giờ (đề M6)
         self.offline_since = None  # thời điểm (monotonic) bắt đầu mất kết nối, để ghi log
         self._unpaired_logged = False
+        # Giữ từ lúc đọc lô sự kiện tới lúc gửi xong. wipe_data chờ khóa này: nếu không, agent báo "đã xóa"
+        # rồi lô đọc từ trước mới tới server, dữ liệu vừa xóa sống lại ở đó.
+        self.flush_lock = threading.Lock()
 
     # ---------- token thiết bị ----------
     def access_token(self):
@@ -93,7 +97,11 @@ class OfflineHandler:
                   (sống 10 phút, dùng 1 lần) -> agent không cần biết mật khẩu bố mẹ.
         Response: {"access_token": ..., "refresh_token": ..., "access_expires_in_sec": 900}
         """
-        self.save_tokens(self._send("POST", "/enroll", {"code": code.strip(), "device_id": self.device_id}))
+        tokens = self._send("POST", "/enroll", {"code": code.strip(), "device_id": self.device_id})
+        # Máy có thể từng thuộc gia đình khác, policy đang giữ có số phiên bản cao hơn của gia đình mới.
+        # Ghi trước token: có token là service (tiến trình khác) gửi nhịp tim được ngay.
+        self.cache.set("just_paired", True)
+        self.save_tokens(tokens)
 
     def refresh_tokens(self):
         """Access token chỉ sống 15 phút. Hết hạn thì đổi cặp mới.
@@ -170,10 +178,11 @@ class OfflineHandler:
         """
         sent = 0
         for _ in range(MAX_BATCHES):
-            events = self.cache.pending_events(BATCH_SIZE)
-            if not events:
-                break
-            sent += self._send_batch(events)
+            with self.flush_lock:
+                events = self.cache.pending_events(BATCH_SIZE)
+                if not events:
+                    break
+                sent += self._send_batch(events)
         if sent:
             log.info("Đã gửi %d sự kiện lên server", sent)
         return sent

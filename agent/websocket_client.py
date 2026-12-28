@@ -50,13 +50,15 @@ def ws_url(server_url, device_id):
 
 
 class WsClient:
-    def __init__(self, url, ssl_context, on_command, stop_event, get_token):
+    def __init__(self, url, ssl_context, on_command, stop_event, get_token, on_date=None):
         """on_command(message) -> chuỗi mô tả kết quả, hoặc ném lỗi nếu không áp dụng được.
-        get_token() -> access token hiện tại (heartbeat tự đổi token mới mỗi 15 phút)."""
+        get_token() -> access token hiện tại (heartbeat tự đổi token mới mỗi 15 phút).
+        on_date(header Date) -> đối chiếu giờ server trước khi nhận lệnh đầu tiên."""
         self.url = url
         self.get_token = get_token
         self.ssl_context = ssl_context
         self.on_command = on_command
+        self.on_date = on_date
         self.stop_event = stop_event
         self.connected = False
 
@@ -92,6 +94,10 @@ class WsClient:
         )
         self.connected = True
         log.info("Đã mở WebSocket tới %s", self.url)
+        # Server gửi bù lệnh ngay sau bắt tay, có thể trước cả nhịp tim đầu tiên. Lệnh khóa, cộng giờ tính
+        # theo ngày nên phải biết giờ server trước: header "Date" của HTTP response 101 (tầng 7).
+        if self.on_date:
+            self.on_date(ws.getheaders().get("date"))
         return ws
 
     def _listen(self, ws):

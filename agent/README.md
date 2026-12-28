@@ -47,7 +47,7 @@ pip install -r requirements.txt
 | `dns_port` | Cổng DNS proxy, mặc định 53 |
 | `local_api_port` | Cổng API nội bộ giữa Service và Tray UI (chỉ nghe 127.0.0.1) |
 | `data_dir` | Nơi lưu `local_token` (Tray UI đọc) và thư mục `private\` chứa `agent_cache.db`, `agent.log`. Bản cũ có `agent_cache.db` để ngoài thì agent tự chuyển vào `private\`, giữ token đã ghép đôi |
-| `default_policy` | Policy dùng khi chưa từng nhận policy từ server (mặc định 6-11 tuổi: chặn cả 6 nhóm, 60/120 phút) |
+| `default_policy` | Policy dùng khi chưa từng nhận policy từ server (mặc định 6-11 tuổi: chặn cả 6 nhóm, 120 phút mỗi ngày). Phải giống mặc định trong `load_policy` của `server/main.py`; `tests/test_agent_voi_server.py` kiểm tra hai bên trùng nhau |
 
 Thông tin bí mật **không** ghi vào file code, mà đặt bằng biến môi trường:
 
@@ -119,18 +119,23 @@ cd agent
 python -m pytest -v
 ```
 
-- `test_rules.py` (20 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn, idle, máy ngủ, lùi đồng hồ, lùi về cuối tuần, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
+- `test_rules.py` (28 test): lịch 7×48, đếm giờ (nhắc 10/5/1 phút, ân hạn đủ 60 giây kể cả khi nhịp không đều hoặc được cộng giờ giữa chừng, idle, máy ngủ, lùi đồng hồ, lùi về cuối tuần, khởi động lại, bố mẹ khóa/cộng giờ), chặn miền con, rút gọn tên miền cấp hai, chữ ký HMAC, nhận app đổi tên bằng SHA-256, app mở/tắt.
 - `test_server_clock.py` (6 test): quota theo ngày của server khi giờ Windows nhanh/chậm 1 ngày, không theo múi giờ Windows, cảnh báo 1 lần khi lệch quá 5 phút, bỏ qua header `Date` sai dạng.
 - `test_offline_handler.py` (4 test): gửi sự kiện theo lô, 1 sự kiện sai (422) không làm kẹt hàng đợi, mất mạng vẫn giữ hàng đợi.
 - `test_tls.py` (6 test): chỉ tin CA của nhóm; từ chối chứng chỉ do CA lạ ký, sai IP, hết hạn; server giả không nhận được mã ghép đôi hay token.
 - `test_private_data.py` (4 test): bản cũ chuyển `agent_cache.db` vào `private\` mà không mất token; `wipe_data` xóa cả `agent.log` và log các ngày trước; Tray UI tắt thì không ghi trang web / app trẻ dùng nhưng vẫn chặn và báo `blocked_app`.
 - `test_wipe_data.py` (4 test): lệnh `wipe_data` xóa cả sự kiện chưa gửi và log DNS, giữ policy/token/bộ đếm; mở thẳng file SQLite không đọc lại được tên miền đã xóa; server gửi lại lệnh cũ thì không xóa nhầm sự kiện mới.
+- `test_wipe_race.py` (13 test): `wipe_data` xóa cả dữ liệu trong RAM; truy vấn DNS, lần quét app, lô sự kiện đang xử lý dở lúc xóa không quay lại; hoạt động sau lúc xóa vẫn được ghi.
+- `test_command_startup.py` (15 test): lệnh khóa, cộng giờ tới lúc agent vừa khởi động, khởi động lại hoặc vừa sang ngày mới; server gửi lại lệnh thì không cộng 2 lần; lệnh báo thất bại thì bộ đếm giữ nguyên.
+- `test_policy_sync.py` (12 test): theo mặc định của server ở phiên bản 0, máy còn giữ mặc định cũ, ghép đôi lại với gia đình khác, policy cũ hoặc sai chữ ký bị từ chối, khởi động lại lúc mất mạng.
 - `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
 - `test_bypass.py` (16 test): tên miền DoH, proxy, VPN luôn bị chặn dù bố mẹ không bật nhóm nào; không chặn nhầm `www.google.com`, `classroom.google.com`, `cloudflare.com`; bố mẹ mở riêng 1 miền được; danh sách này không phải nhóm thứ 7.
 - `test_heartbeat_usage.py` (2 test): heartbeat có số giây đã dùng và ngày sử dụng khi có bộ đếm; bỏ các trường này khi chưa có số liệu.
 - `test_dns_ttl.py` (3 test): giới hạn TTL và xóa cache DNS khi nhận luật mới.
 
-Ngày 28/12 chạy lại đủ 71 test đều qua. Máy thử có thư mục `.pytest_cache` và thư mục tạm pytest cũ bị lỗi quyền, nên lần chạy dùng `-p no:cacheprovider --ignore=.pytest_cache` và `--basetemp` trỏ tới thư mục tạm mới. Không đổi ACL để chạy test. Lệnh và kết quả lưu trong [biên bản kiểm tra phần Trí](../docs/measurements/kiem-tra-tri-20261228.txt).
+Ngày 28/12, sau đợt sửa 4 lỗi (lệnh mất lúc khởi động, `wipe_data` sót dữ liệu, mặc định lệch server, ân hạn hụt giây) chạy đủ 119 test đều qua. Trước đợt sửa bộ này có 71 test. Máy thử có thư mục `.pytest_cache` và thư mục tạm pytest cũ bị lỗi quyền, nên lần chạy dùng `-p no:cacheprovider --ignore=.pytest_cache` và `--basetemp` trỏ tới thư mục tạm mới. Không đổi ACL để chạy test. Lệnh và kết quả của lần chạy 71 test lưu trong [biên bản kiểm tra phần Trí](../docs/measurements/kiem-tra-tri-20261228.txt).
+
+Agent thật nối với server thật của Trình (4 kịch bản, chỉ chạy trên Windows, cần cài cả `server/requirements.txt`; không mở cổng 53, không cài service, không khóa màn hình): `python -m pytest tests/test_agent_voi_server.py -v`, chạy từ thư mục gốc của repo.
 
 Đo hiệu năng, độ chính xác và chịu lỗi (F1, F2, M4, M5, M6). Mỗi script ghi CSV thô + file `.txt` (điều kiện đo, bảng p50/p95) vào `docs/measurements/`; cách đo ghi ở đầu mỗi file:
 
@@ -311,7 +316,9 @@ Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đư
 - `safesearch`: thiếu khóa này thì agent coi như `true`.
 
 - `signature = HMAC-SHA256(BEDUYAI_POLICY_KEY, json.dumps(policy, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))`.
-- Agent chỉ áp dụng khi `policy_version` **lớn hơn** bản đang có và chữ ký đúng.
+- Agent chỉ áp dụng khi `policy_version` **lớn hơn** bản đang có và chữ ký đúng. Có hai ngoại lệ, đều vẫn phải đúng chữ ký:
+  - Phiên bản 0 (bố mẹ chưa lưu luật lần nào) là mặc định của server. Agent đang ở phiên bản 0 mà nội dung khác thì nhận theo server, để số phút trên máy trẻ khớp Dashboard.
+  - Gói đầu tiên sau khi ghép đôi được nhận dù phiên bản thấp hơn: máy có thể còn giữ luật của gia đình cũ. Nhận xong thì lại so phiên bản như thường.
 - `schedule`: `null` hoặc 7 chuỗi (Thứ 2 → Chủ nhật), mỗi chuỗi 48 ký tự `1`/`0` (ô 30 phút).
 - `applied_version` cho server biết agent đang áp dụng bản nào (dùng để đo độ trễ policy).
 
@@ -350,9 +357,10 @@ Mỗi lệnh agent trả lời 2 tin nhắn:
 ```
 
 - `status`: `processing` (đang xử lý) rồi `applied` (đã áp dụng) hoặc `failed` (thất bại; `detail` ghi lý do: sai chữ ký, lệnh lạ, `minutes` ngoài 1-240).
-- `command_id` phải duy nhất. Agent nhớ 200 lệnh gần nhất: nhận lại lệnh cũ thì trả `applied` + "lệnh này đã áp dụng trước đó", không cộng giờ 2 lần. Vì vậy server nên gửi lại các lệnh chưa nhận được `applied`/`failed` khi agent kết nối lại.
+- `command_id` phải duy nhất. Agent nhớ 5000 lệnh gần nhất: nhận lại lệnh cũ thì trả `applied` + "lệnh này đã áp dụng trước đó", không cộng giờ 2 lần. Mã lệnh và bộ đếm được ghi trong cùng một giao dịch SQLite, nên agent bị tắt ngang cũng không cộng 2 lần. Vì vậy server nên gửi lại các lệnh chưa nhận được `applied`/`failed` khi agent kết nối lại.
+- Lệnh tính theo ngày của server. Agent đọc giờ server ở header `Date` lúc bắt tay WebSocket, trước khi nhận lệnh đầu tiên, nên lệnh tới lúc agent vừa khởi động vẫn giữ được.
 - `lock_now`: khóa tới khi bố mẹ gửi `add_time` hoặc sang ngày mới. `add_time`: cộng giờ cho hôm nay và mở khóa nếu đang bị bố mẹ khóa; nếu đang ngoài khung giờ thì máy vẫn khóa (`detail` báo rõ).
-- `wipe_data` (server gửi khi bố mẹ bấm "Xóa dữ liệu của con", `DELETE /events`): xóa hết sự kiện (kể cả chưa gửi, để dữ liệu cũ không quay lại server khi có mạng) và log DNS trong `agent_cache.db`, ghi đè bằng 0 (`PRAGMA secure_delete`). Giữ policy, token, bộ đếm quota (xóa bộ đếm thì trẻ được dùng lại từ đầu ngày). Báo trẻ trên Tray UI; `detail` ghi số dòng đã xóa. Máy tắt lúc bấm thì server giữ lệnh, nối lại mới xóa.
+- `wipe_data` (server gửi khi bố mẹ bấm "Xóa dữ liệu của con", `DELETE /events`): xóa hết sự kiện (kể cả chưa gửi, để dữ liệu cũ không quay lại server khi có mạng) và log DNS trong `agent_cache.db`, ghi đè bằng 0 (`PRAGMA secure_delete`). Xóa cả dữ liệu đang nằm trong RAM: truy vấn DNS chờ ghi hoặc đang chờ DNS thật trả lời, miền/app vừa bị chặn trên Tray UI, danh sách app đang chạy (app còn mở sẽ sinh lại `app_start` như lúc agent vừa khởi động). Lô sự kiện đang gửi dở thì agent đợi gửi xong (tối đa khoảng 10 giây mỗi request) rồi mới xóa và báo `applied`. Giữ policy, token, bộ đếm quota (xóa bộ đếm thì trẻ được dùng lại từ đầu ngày). Báo trẻ trên Tray UI; `detail` ghi số dòng đã xóa. Máy tắt lúc bấm thì server giữ lệnh, nối lại mới xóa.
 
 ## 7. Khi mất mạng (nhóm chọn fail-closed)
 
@@ -370,7 +378,10 @@ Khi mất liên lạc với máy chủ, agent giữ luật đã lưu. Các giớ
 - `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
 - Xin thêm giờ: mã Dashboard hiện đã nối nút "Cho +15 phút" tới lệnh `add_time`, và có form đặt `blocked_apps`. Phần agent đã đo lệnh qua API ở loopback; chưa nghiệm thu trọn luồng bấm trên web tới máy trẻ qua Wi-Fi.
 - Chưa chạy trọn luồng với server HTTPS/WSS trên máy Trình. Lệnh khẩn và `wipe_data` đã đo bằng server thật trên cùng máy ngày 04/12 qua HTTP/WS; TLS mới thử bằng server giả trong test.
-- `wipe_data` lúc máy trẻ offline: có mạng lại, heartbeat có thể gửi sự kiện cũ lên TRƯỚC khi WebSocket nhận lệnh xóa -> dữ liệu cũ quay về server. Agent không tự chặn được; server nên bỏ sự kiện có `ts` cũ hơn lúc bố mẹ bấm xóa.
+- `wipe_data` lúc máy trẻ offline: có mạng lại, heartbeat có thể gửi sự kiện cũ lên trước khi WebSocket nhận lệnh xóa. Server bỏ các sự kiện có `ts` cũ hơn lúc bố mẹ bấm xóa (đã thử với server thật trên cùng máy). `ts` lấy theo đồng hồ Windows, nên nếu đồng hồ máy trẻ chạy nhanh hơn giờ thật thì server không nhận ra sự kiện cũ và vẫn lưu (thử ngày 28/12 với đồng hồ nhanh 1 ngày).
+- Sau `wipe_data`, nhịp tim kế tiếp vẫn gửi `used_sec` của hôm nay, gồm cả phần dùng trước lúc xóa, nên tổng số phút hôm nay hiện lại trên web. Agent giữ bộ đếm để trẻ không được dùng lại từ đầu ngày, và trang của trẻ cần số này để khớp với giờ còn lại trên máy. Các ngày trước không quay lại.
+- Agent chờ mỗi request gửi sự kiện tối đa 10 giây. Nếu server nhận được lô nhưng xử lý chậm hơn mức đó, lô cũ có thể được lưu sau khi agent đã báo xóa xong. Chưa gặp khi thử.
+- Gỡ máy khỏi gia đình này rồi ghép đôi với gia đình khác: sự kiện chưa gửi và số phút hôm nay của gia đình cũ được gửi sang gia đình mới (thử với server thật ngày 28/12). Trước khi đổi gia đình nên bấm "Xóa dữ liệu của con" và đợi agent báo xong; việc này xóa sự kiện, không xóa số phút hôm nay.
 - Xóa `agent.log` chỉ cắt file về rỗng, không ghi đè chỗ trên ổ đĩa (khác `agent_cache.db` có `secure_delete`).
 - Lệnh khẩn trong số đo ngày 04/12: `lock_now` tới trạng thái `locked` có p50 1,06 giây, p95 1,10 giây, max 1,12 giây. Chưa đo tới lúc màn hình Windows khóa thật; chu kỳ hỏi của Tray UI là 2 giây. Nguồn: `docs/measurements/m4m5_server_20261204-192907.txt`.
 - Event lên server chậm tối đa 1 chu kỳ heartbeat (60 giây).
