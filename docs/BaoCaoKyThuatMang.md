@@ -104,7 +104,7 @@ Các mẫu policy hợp lệ dưới 60 giây; các mẫu lệnh khẩn dưới 
 
 Với `lock_now`, mốc kết thúc là agent báo `state=locked`; với `add_time`, mốc kết thúc là agent rời trạng thái này. Script không đo màn hình Windows khóa thật. Một lần `wipe_data` mất 1.34 giây tới khi agent thông báo đã xóa, nhật ký phụ huynh có kết quả xóa. Đây là một mẫu riêng, chưa đủ để tính phân vị.
 
-Nguồn: [TXT M4/M5](measurements/m4m5_server_20261204-192907.txt), [CSV từng mẫu](measurements/m4m5_server_20261204-192907.csv). Cần đo lại từ Dashboard qua HTTPS/WSS với máy Trình trên Wi-Fi, đồng thời quan sát thời điểm màn hình khóa thật; vị trí bổ sung ghi trong [bàn giao phần Trí](TRI-BAN-GIAO.md).
+Nguồn: [TXT M4/M5](measurements/m4m5_server_20261204-192907.txt), [CSV từng mẫu](measurements/m4m5_server_20261204-192907.csv). Nhóm chưa đo qua Wi-Fi, HTTPS/WSS và chưa đo thời điểm màn hình khóa thật.
 
 ---
 

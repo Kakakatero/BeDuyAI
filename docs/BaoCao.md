@@ -295,7 +295,7 @@ Các hạn chế dưới đây được ghi nhận từ số đo, phép thử th
 - Chống đổi giờ còn phụ thuộc mốc giờ máy chủ. Khi agent vừa khởi động mà chưa nối được máy chủ, nó dùng giờ Windows; `ts` của sự kiện cũng còn theo giờ máy. Bộ đếm lưu định kỳ nên có thể mất phần chưa lưu khi bị tắt đột ngột. Cần thử thêm các trường hợp này trước khi kết luận chống khởi động lại để lấy thêm giờ.
 - Việc giữ luật khi mất máy chủ mới được thử bằng cách tắt tiến trình máy chủ trên cùng máy. M4 chỉ đo tới lúc agent đổi trạng thái, M5 khởi động lại agent bằng script. Chưa đo qua Wi-Fi, HTTPS/WSS với máy Trình, chưa đo thời điểm khóa màn hình thật và chưa thử SCM tự phục hồi service.
 - M3 phát hiện tài khoản không nâng quyền ghi được file `hosts` và file agent trong thư mục thử trên ổ D:. Bản cài trong Program Files, ACL của thư mục dữ liệu và khả năng bảo vệ service cần thử bằng tài khoản trẻ riêng. Khóa HMAC dùng chung còn nằm trên máy trẻ; hướng sau là chữ ký khóa công khai để agent chỉ giữ khóa kiểm tra.
-- Báo cáo hoạt động còn tính cả ứng dụng chạy nền và truy vấn DNS nền. Sự kiện chưa gửi được giữ lại kể cả khi quá thời hạn lưu thông thường. Khi xóa dữ liệu lúc agent ngoại tuyến, còn nguy cơ heartbeat gửi sự kiện cũ trước khi nhận `wipe_data`; cần cùng Trình thử và chốt cách xử lý. Ngân sách theo nhóm ứng dụng và gỡ cài đặt bằng mật khẩu phụ huynh chưa làm.
+- Báo cáo hoạt động còn tính cả ứng dụng chạy nền và truy vấn DNS nền. Sự kiện chưa gửi được giữ lại kể cả khi quá thời hạn lưu thông thường. Khi xóa dữ liệu lúc agent ngoại tuyến, còn nguy cơ heartbeat gửi sự kiện cũ trước khi nhận `wipe_data`; nhóm chưa thử trường hợp này. Ngân sách theo nhóm ứng dụng và gỡ cài đặt bằng mật khẩu phụ huynh chưa làm.
 
 ---
 
