@@ -42,5 +42,5 @@
 
 - Chưa chạy với server https/wss thật trên máy của Trình: TLS mới thử bằng server giả trong test.
 - Chưa cài thành Windows Service trên máy Windows sạch.
-- F2 mới đo bằng tập thử tự soạn (`measure_f2.py`), chưa có phụ lục tập thử chính thức của đề.
+- F2 mới đo bằng tập thử tự soạn (`measure_f2.py`), chưa có phụ lục tập thử chính thức của đề. Từ 28/12, 7 miền nhóm người lớn trong tập thử là miền mô phỏng `.example`, nên chưa kiểm chứng việc chặn trang người lớn thật.
 - Các mục còn lại ở phần "Giới hạn hiện tại" của `agent/README.md`.

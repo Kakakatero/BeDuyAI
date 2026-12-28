@@ -1,5 +1,5 @@
 {
-  "list_version": 2,
+  "list_version": 3,
   "categories": {
     "social": {
       "label": "Mạng xã hội",
@@ -30,15 +30,16 @@
     },
     "adult": {
       "label": "Nội dung người lớn",
+      "note": "Miền mô phỏng: đề cấm nộp kèm tên miền người lớn thật. Đuôi .example dành riêng cho ví dụ (RFC 2606), không có trang thật. Cách nạp danh sách thật: README mục 5.",
       "domains": [
-        "xxx", "porn", "adult", "sex",
-        "pornhub.com", "xvideos.com", "xnxx.com", "xhamster.com", "redtube.com",
-        "youporn.com", "tube8.com", "spankbang.com", "eporner.com", "beeg.com",
-        "porn.com", "tnaflix.com", "motherless.com", "txxx.com", "hclips.com",
-        "drtuber.com", "sunporno.com", "4tube.com", "porntrex.com", "youjizz.com",
-        "thumbzilla.com", "chaturbate.com", "stripchat.com", "bongacams.com", "livejasmin.com",
-        "cam4.com", "camsoda.com", "myfreecams.com", "onlyfans.com", "fansly.com",
-        "manyvids.com", "brazzers.com", "playboy.com", "nhentai.net", "e-hentai.org"
+        "nguoi-lon01.example", "nguoi-lon02.example", "nguoi-lon03.example", "nguoi-lon04.example", "nguoi-lon05.example",
+        "nguoi-lon06.example", "nguoi-lon07.example", "nguoi-lon08.example", "nguoi-lon09.example", "nguoi-lon10.example",
+        "nguoi-lon11.example", "nguoi-lon12.example", "nguoi-lon13.example", "nguoi-lon14.example", "nguoi-lon15.example",
+        "nguoi-lon16.example", "nguoi-lon17.example", "nguoi-lon18.example", "nguoi-lon19.example", "nguoi-lon20.example",
+        "nguoi-lon21.example", "nguoi-lon22.example", "nguoi-lon23.example", "nguoi-lon24.example", "nguoi-lon25.example",
+        "nguoi-lon26.example", "nguoi-lon27.example", "nguoi-lon28.example", "nguoi-lon29.example", "nguoi-lon30.example",
+        "nguoi-lon31.example", "nguoi-lon32.example", "nguoi-lon33.example", "nguoi-lon34.example", "nguoi-lon35.example",
+        "nguoi-lon36.example", "nguoi-lon37.example", "nguoi-lon38.example", "nguoi-lon39.example"
       ]
     },
     "gambling": {

@@ -21,7 +21,7 @@ tray_ui.py (quyền user của trẻ) ─ biểu tượng khay + popup HTML/CSS
 | `offline_handler.py` | Gọi server, biết đang online/offline, gửi bù event theo lô 100 (chống trùng bằng `event_id`) | HTTP(S)/TCP |
 | `websocket_client.py` | Nhận lệnh khẩn (khóa ngay, cộng giờ), trả lời processing/applied/failed, tự kết nối lại | WebSocket/TCP |
 | `tray_ui.py` + `templates/` | Biểu tượng khay, thông báo, popup HTML + CSS thuần | HTTP tới 127.0.0.1 |
-| `blocked_domains.json` | 232 miền, 6 nhóm | |
+| `blocked_domains.json` | 232 miền, 6 nhóm; nhóm người lớn là 39 miền mô phỏng `.example` (mục 5) | |
 | `config.json` | Cấu hình (giải thích ở dưới) | |
 
 ## 1. Cài đặt
@@ -205,6 +205,12 @@ reg add "HKLM\SYSTEM\CurrentControlSet\Control\SafeBoot\Network\BeDuyAIAgent" /v
 
 ```bash
 python agent_service.py start
+```
+
+Nạp danh sách người lớn thật. Đề cấm nộp kèm tên miền người lớn, nên nhóm `adult` trong repo chỉ có `nguoi-lon01.example` … `nguoi-lon39.example`, và bản cài từ repo **chưa chặn trang người lớn thật nào**. Khi triển khai, người cài mở `C:\Program Files\BeDuyAI\agent\blocked_domains.json` bằng quyền Administrators, thay mảng `domains` của nhóm `adult` bằng danh sách thật (mỗi mục 1 tên miền viết thường, miền con tự bị chặn theo), rồi khởi động lại service vì agent chỉ đọc file lúc khởi động. Không commit file đã thay:
+
+```bash
+python agent_service.py restart
 ```
 
 Chỉ SYSTEM và Administrators được ghi thư mục dữ liệu, tài khoản thường (trẻ) chỉ được đọc (SID dùng được trên mọi ngôn ngữ Windows):

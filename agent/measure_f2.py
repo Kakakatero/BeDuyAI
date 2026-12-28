@@ -15,6 +15,8 @@ Cách đo:
     và hành động agent tự ghi (block / safesearch / allow, giống dòng dns_log trong SQLite).
   - Tập thử viết sẵn bên dưới TRƯỚC khi chạy, không sửa theo blocked_domains.json:
     có miền con (www., m., vt., chat. ...) để thử luật "cả miền con", có miền Trí đoán chưa có trong danh sách.
+    Riêng nhóm adult là miền mô phỏng .example lấy từ blocked_domains.json (đề cấm nộp miền người lớn thật),
+    chắc chắn bị chặn nên chỉ thử được cơ chế; vì vậy script in thêm tỉ lệ tính riêng trên miền thật.
     Nếu đề có phụ lục tập thử chính thức thì thay 2 danh sách này rồi chạy lại.
 Chạy: cd agent && python measure_f2.py
 Kết quả: docs/measurements/f2_block_<ngày giờ>.csv (từng miền) và .txt (điều kiện đo + kết luận).
@@ -46,8 +48,8 @@ MUST_BLOCK = {
                  "www.aliexpress.com", "www.temu.com", "sendo.vn"],
     "gambling": ["www.bet365.com", "www.pokerstars.com", "1xbet.com", "www.888casino.com",
                  "www.williamhill.com", "stake.com", "fun88.com"],
-    "adult": ["www.pornhub.com", "www.xvideos.com", "xnxx.com", "xhamster.com", "onlyfans.com",
-              "chaturbate.com", "spankbang.com"],
+    "adult": ["www.nguoi-lon01.example", "m.nguoi-lon02.example", "nguoi-lon03.example", "www.nguoi-lon04.example",
+              "nguoi-lon05.example", "video.nguoi-lon06.example", "nguoi-lon07.example"],
 }
 # 20 miền học tập trẻ hay dùng: không được chặn. Có vài miền con của Google vì SafeSearch đổi hướng
 # www.google.com, phải chắc là Classroom, Dịch không bị ảnh hưởng.
@@ -121,6 +123,8 @@ def main():
     false_blocks = [r for r in edu if r["action"] == "block"]
     edu_unchecked = [r for r in edu if r["action"] != "block" and r["upstream_rcode"] != 0]  # miền không tồn tại / mất gói
     rate = len(blocked) / len(must) * 100
+    real = [r for r in must if not r["domain"].endswith(".example")]  # bỏ miền mô phỏng
+    real_blocked = [r for r in real if r["action"] == "block"]
     ok = rate >= 95 and not false_blocks
     lines = [
         "F2 - Tỉ lệ chặn tập 50 miền, chặn nhầm 20 miền giáo dục",
@@ -129,6 +133,8 @@ def main():
         f"(đề: đúng 6 nhóm, tối thiểu 200 mục), SafeSearch bật | proxy 127.0.0.1:{proxy[1]} (UDP), DNS thật {upstream[0]}",
         "",
         f"Chặn: {len(blocked)}/{len(must)} = {rate:.0f}% (đề: ≥ 95%)",
+        f"  Chỉ tính miền thật (bỏ {len(must) - len(real)} miền mô phỏng .example): "
+        f"{len(real_blocked)}/{len(real)} = {len(real_blocked) / len(real) * 100:.1f}%",
     ]
     lines += [f"  Lọt: {r['domain']} (nhóm {r['group']}, agent: {r['action']})" for r in missed]
     lines += [f"  Chặn nhưng xếp sai nhóm: {r['domain']} -> {r['category']} (tập thử ghi {r['group']})" for r in wrong_group]

@@ -9,3 +9,4 @@ Chặn nhầm miền giáo dục: 0/20 (đề: 0)
 Miền giáo dục đi qua SafeSearch: không có
 Kết luận: ĐẠT
 Tập thử do Trí và AI soạn trước khi chạy, không phải phụ lục chính thức của đề (chưa có file phụ lục).
+Ghi chú 28/12/2026: đã che 7 tên miền người lớn trong file .csv (đề cấm nộp miền thật); số đo giữ nguyên.
