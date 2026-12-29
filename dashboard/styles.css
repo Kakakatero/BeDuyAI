@@ -269,6 +269,8 @@ code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;ba
 .category-pill:hover{background:var(--sun-light);transform:translateY(-3px) rotate(-.5deg)}
 .category-pill .between{gap:8px}
 .category-pill .note{margin-top:8px;font-size:13px}
+.topic-line{margin-top:10px}.topic-line .note{margin:0}
+.budget-row{padding:14px 0;border-bottom:2px dashed var(--line)}.budget-row .row{align-items:center}.budget-row .icon{width:24px;height:24px}
 .policy-status{margin-top:16px;display:flex;gap:8px;align-items:center;font-size:13.5px;color:var(--muted)}
 .status-spin{width:14px;height:14px;border:2.5px solid #b7c2dc;border-top-color:var(--blue);border-radius:50%;animation:spin .8s linear infinite}
 
@@ -527,3 +529,4 @@ b,strong,th,.badge,.nav-link.active,.skip-link,.demo-tools summary,.schedule-gri
 /* 11. Góc của con: bốn ô số liệu xếp 2 × 2 cho đều. */
 .stats.stats-2{grid-template-columns:1fr 1fr}
 @media(max-width:480px){.stats.stats-2{grid-template-columns:1fr 1fr}.stats-2 .stat{padding:14px}.stats-2 .stat-value small{font-size:13px}}
+.budget-row .form-grid{align-items:start}

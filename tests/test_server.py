@@ -810,7 +810,7 @@ def test_report_summary_numbers():
     assert sum(w["minutes"] for w in body["weeks"]) == 17.0
     assert body["top_apps"][0] == {"subject": "game.exe", "minutes": 15.0}
     assert body["top_apps"][1]["subject"] == "notepad.exe"
-    assert body["top_domains"][0] == {"subject": "example.com", "count": 3}
+    assert body["top_domains"][0] == {"subject": "example.com", "count": 3, "group": "Chưa phân loại"}
     assert body["blocked"] == {"apps": 1, "domains": 2, "total": 3}
     assert [x["subject"] for x in body["requests"]] == ["xin them 15 phut"]
 
@@ -1215,3 +1215,62 @@ def test_key_script_adds_missing_keys_without_touching_old_ones(tmp_path):
     assert lines[0] == "BEDUYAI_POLICY_KEY=khoa-cu"
     assert len(lines[1].split("=")[1]) == 64
     assert make_keys(env) == []
+
+
+# ---------- Ngân sách giờ theo nhóm ứng dụng, 6 nhóm phân loại, gỡ cài đặt ----------
+
+BUDGETS = [{"group": "study", "minutes": None, "apps": [{"name": "winword.exe"}]},
+           {"group": "game", "minutes": 45, "apps": [{"name": "game.exe", "sha256": "ab" * 32, "label": "Game"}]}]
+
+
+def test_app_budgets_reach_agent_signed_and_survive_other_saves():
+    parent, tok = enroll_with_parent("bg1@test.com", "bg-dev1")
+    base = {"daily_limit_minutes": 90, "blocked_domains": []}
+    assert parent.put("/policy", json={**base, "app_budgets": BUDGETS}).status_code == 200
+    parent.put("/policy", json={**base, "daily_limit_minutes": 60})  # lưu mục khác không làm mất ngân sách
+    body = get_policy("bg-dev1", bearer(tok)).json()
+    assert agent_check_signature(body)
+    assert [(b["group"], b["minutes"], b["apps"][0]["name"]) for b in body["policy"]["app_budgets"]] == [
+        ("study", None, "winword.exe"), ("game", 45, "game.exe")]
+
+
+def test_app_budgets_reject_duplicates_and_unknown_group():
+    parent = make_client("bg2@test.com")
+    app_ = [{"name": "game.exe"}]
+    for bad in ([{"group": "game", "minutes": 1, "apps": app_}, {"group": "game", "minutes": 2, "apps": []}],
+                [{"group": "game", "minutes": 1, "apps": app_}, {"group": "fun", "minutes": 2, "apps": app_}],
+                [{"group": "khac", "minutes": 1, "apps": app_}], [{"group": "game", "minutes": -1, "apps": app_}]):
+        r = parent.put("/policy", json={"daily_limit_minutes": 90, "blocked_domains": [], "app_budgets": bad})
+        assert r.status_code == 422
+
+
+def test_domains_are_sorted_into_the_six_groups():
+    from phan_loai import TABLE, group_label
+    import json
+    groups = json.loads(TABLE.read_text("utf-8"))["groups"]
+    assert [g["label"] for g in groups] == ["Giáo dục", "Giải trí", "Mạng xã hội", "Trò chơi",
+                                            "Không phù hợp lứa tuổi", "Chưa phân loại"]
+    assert {d: group_label(d) for d in ("hcmus.edu.vn", "m.youtube.com", "facebook.com", "roblox.com",
+                                        "nguoi-lon01.example", "trang-la.test")} == {
+        "hcmus.edu.vn": "Giáo dục", "m.youtube.com": "Giải trí", "facebook.com": "Mạng xã hội",
+        "roblox.com": "Trò chơi", "nguoi-lon01.example": "Không phù hợp lứa tuổi", "trang-la.test": "Chưa phân loại"}
+
+
+def test_uninstall_needs_parent_password_and_is_logged():
+    parent, tok = enroll_with_parent("un1@test.com", "un-dev1")
+    assert client.post("/agent/uninstall", json={"password": "matkhau123"}).status_code == 401  # không có token
+    assert client.post("/agent/uninstall", json={"password": "sai"}, headers=bearer(tok)).status_code == 403
+    assert get_policy("un-dev1", bearer(tok)).status_code == 200  # sai mật khẩu: máy vẫn hoạt động
+    assert client.post("/agent/uninstall", json={"password": "matkhau123"}, headers=bearer(tok)).status_code == 200
+    assert get_policy("un-dev1", bearer(tok)).status_code == 401  # token đã bị thu hồi
+    assert client.post("/token/refresh", json={"refresh_token": tok["refresh_token"]}).status_code == 401
+    log = [(a["action"], a["detail"]) for a in parent.get("/audit").json()]
+    assert ("agent_uninstalled", "un-dev1") in log and ("uninstall_denied", "un-dev1") in log
+
+
+def test_uninstall_password_cannot_be_guessed():
+    _, tok = enroll_with_parent("un2@test.com", "un-dev2")
+    for _ in range(5):
+        client.post("/agent/uninstall", json={"password": "sai"}, headers=bearer(tok))
+    r = client.post("/agent/uninstall", json={"password": "matkhau123"}, headers=bearer(tok))
+    assert r.status_code == 429

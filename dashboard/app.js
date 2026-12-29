@@ -75,7 +75,25 @@
     gambling: 'Cờ bạc', shopping: 'Mua sắm', streaming: 'Phim và video',
   };
 
+  // Sáu nhóm phân loại của đề. lists: các danh sách chặn bật tắt được trong nhóm đó.
+  const TOPIC_GROUPS = [
+    { label: 'Giáo dục', lists: [], note: 'Luôn mở. Bảng có sẵn trang học tập như Khan Academy, OLM và mọi miền .edu.vn.' },
+    { label: 'Giải trí', lists: ['streaming'] },
+    { label: 'Mạng xã hội', lists: ['social'] },
+    { label: 'Trò chơi', lists: ['game'] },
+    { label: 'Không phù hợp lứa tuổi', lists: ['adult', 'gambling', 'shopping'] },
+    { label: 'Chưa phân loại', lists: [], note: 'Mọi trang còn lại. Vẫn mở và có trong báo cáo, bố mẹ thấy lạ thì thêm vào danh sách chặn.' },
+  ];
+
+  const APP_GROUPS = [
+    { key: 'study', label: 'Học tập', hint: 'winword.exe', icon: 'book' },
+    { key: 'game', label: 'Trò chơi', hint: 'robloxplayerbeta.exe', icon: 'game' },
+    { key: 'fun', label: 'Giải trí', hint: 'vlc.exe', icon: 'grid' },
+  ];
+
   const AUDIT_LABELS = {
+    agent_uninstalled: 'Gỡ BeDuyAI trên máy của con',
+    uninstall_denied: 'Gỡ BeDuyAI: sai mật khẩu',
     login: 'Đăng nhập tài khoản phụ huynh',
     device_added: 'Gán thiết bị mới',
     device_removed: 'Thu hồi thiết bị',
@@ -549,9 +567,17 @@
   function appsPage() {
     if (server.authenticated) {
       const apps = server.policy.blocked_apps || [];
-      return intro('Những ứng dụng con được khám phá.', 'Ứng dụng trong danh sách này sẽ bị đóng trên máy của con, kèm cửa sổ giải thích lý do.') + childSelector() + `<section class="panel"><div class="toolbar"><h2>Ứng dụng đang bị chặn</h2>${badge(apps.length + ' ứng dụng', apps.length ? 'red' : 'green')}</div><div id="app-list">${apps.length ? apps.map((a, i) => `<div class="list-row"><span class="tile-icon peach">${icon('grid')}</span><div class="row-content"><h3>${esc(a.label || a.name)}</h3><p class="sub">${esc(a.name)}</p><p class="note">${a.sha256 ? 'Nhận ra cả khi đổi tên file' : 'Chỉ nhận theo tên file'}</p></div><button class="btn text small" data-action="remove-server-app" data-index="${i}">Bỏ chặn</button></div>`).join('') : '<p class="empty">Chưa chặn ứng dụng nào.</p>'}</div>${policyStatus()}</section><section class="panel section-space"><h2>Thêm ứng dụng cần chặn</h2><p class="note section-space">Nhập tên file chạy của ứng dụng. Thêm mã nhận dạng thì con đổi tên file vẫn bị nhận ra.</p><form id="block-app-form" class="section-space" novalidate><div class="form-grid"><div class="field"><label for="app-exe">Tên file chạy</label><input id="app-exe" name="name" placeholder="game.exe" maxlength="120" required></div><div class="field"><label for="app-label">Tên hiện cho con (không bắt buộc)</label><input id="app-label" name="label" placeholder="Game xếp hình" maxlength="80"></div></div><div class="field section-space"><label for="app-sha">Mã nhận dạng SHA-256 (không bắt buộc)</label><input id="app-sha" name="sha256" maxlength="64" autocomplete="off"><p class="note">Lấy mã trên máy Windows bằng lệnh Get-FileHash.</p></div><div class="error" id="block-app-error" role="alert"></div><button class="btn section-space" type="submit">${icon('plus')} Chặn ứng dụng này</button></form></section>`;
+      return intro('Những ứng dụng con được khám phá.', 'Ứng dụng trong danh sách này sẽ bị đóng trên máy của con, kèm cửa sổ giải thích lý do.') + childSelector() + `<section class="panel"><div class="toolbar"><h2>Ứng dụng đang bị chặn</h2>${badge(apps.length + ' ứng dụng', apps.length ? 'red' : 'green')}</div><div id="app-list">${apps.length ? apps.map((a, i) => `<div class="list-row"><span class="tile-icon peach">${icon('grid')}</span><div class="row-content"><h3>${esc(a.label || a.name)}</h3><p class="sub">${esc(a.name)}</p><p class="note">${a.sha256 ? 'Nhận ra cả khi đổi tên file' : 'Chỉ nhận theo tên file'}</p></div><button class="btn text small" data-action="remove-server-app" data-index="${i}">Bỏ chặn</button></div>`).join('') : '<p class="empty">Chưa chặn ứng dụng nào.</p>'}</div>${policyStatus()}</section><section class="panel section-space"><h2>Thêm ứng dụng cần chặn</h2><p class="note section-space">Nhập tên file chạy của ứng dụng. Thêm mã nhận dạng thì con đổi tên file vẫn bị nhận ra.</p><form id="block-app-form" class="section-space" novalidate><div class="form-grid"><div class="field"><label for="app-exe">Tên file chạy</label><input id="app-exe" name="name" placeholder="game.exe" maxlength="120" required></div><div class="field"><label for="app-label">Tên hiện cho con (không bắt buộc)</label><input id="app-label" name="label" placeholder="Game xếp hình" maxlength="80"></div></div><div class="field section-space"><label for="app-sha">Mã nhận dạng SHA-256 (không bắt buộc)</label><input id="app-sha" name="sha256" maxlength="64" autocomplete="off"><p class="note">Lấy mã trên máy Windows bằng lệnh Get-FileHash.</p></div><div class="error" id="block-app-error" role="alert"></div><button class="btn section-space" type="submit">${icon('plus')} Chặn ứng dụng này</button></form></section>` + budgetPanel();
     }
     return intro('Những ứng dụng con được khám phá.', 'Đăng nhập để chặn ứng dụng thật trên máy của con. Dưới đây là danh sách mẫu.') + childSelector() + `<section class="panel"><div class="toolbar"><h2>Ứng dụng trên máy ${badge('Dữ liệu mẫu', 'yellow')}</h2><input id="app-search" type="search" placeholder="Tìm tên ứng dụng…" aria-label="Tìm ứng dụng" value="${esc(appFilter)}"></div><div id="app-list">${appRows()}</div></section>`;
+  }
+
+  function budgetPanel() {
+    const cur = server.policy.app_budgets || [];
+    return `<section class="panel section-space"><h2>Giờ theo nhóm ứng dụng</h2><p class="note section-space">Mỗi nhóm có đồng hồ riêng. Hết giờ của nhóm thì chỉ ứng dụng trong nhóm đó bị đóng. Để trống số phút là không giới hạn riêng, nhưng vẫn tính vào tổng giờ trong ngày.</p><form id="budget-form" class="section-space" novalidate>${APP_GROUPS.map(g => {
+      const b = cur.find(x => x.group === g.key) || { minutes: null, apps: [] };
+      return `<div class="budget-row"><div class="row">${icon(g.icon)}<h3>${g.label}</h3></div><div class="form-grid section-space"><div class="field"><label for="budget-${g.key}">Số phút mỗi ngày</label><input id="budget-${g.key}" name="minutes-${g.key}" type="number" min="0" max="1440" placeholder="Không giới hạn" value="${b.minutes ?? ''}"></div><div class="field"><label for="budget-apps-${g.key}">Tên file chạy, mỗi dòng một ứng dụng</label><textarea id="budget-apps-${g.key}" name="apps-${g.key}" rows="2" placeholder="${g.hint}">${esc(b.apps.map(a => a.sha256 ? `${a.name} ${a.sha256}` : a.name).join('\n'))}</textarea></div></div></div>`;
+    }).join('')}<p class="note">Muốn nhận ra cả khi con đổi tên file, viết thêm mã SHA-256 sau tên, cách một dấu cách.</p><div class="error" id="budget-error" role="alert"></div><button class="btn section-space" type="submit">Lưu giờ theo nhóm</button></form></section>`;
   }
 
   function appRows() {
@@ -561,8 +587,8 @@
 
   function webPage() {
     const c = child();
-    return intro('Một thế giới số vừa tầm con.', 'Chặn theo nhóm nội dung và theo từng tên miền, kể cả mọi miền con.') + childSelector() + `<section class="panel"><div class="toolbar"><h2>Tên miền bố mẹ tự thêm</h2><div class="row"><input id="domain-search" type="search" placeholder="Tìm tên miền…" aria-label="Tìm tên miền" value="${esc(domainFilter)}"><button class="btn soft small" data-action="add-domain">${icon('plus')} Thêm miền chặn</button></div></div><div class="error" id="web-error" role="alert"></div><div id="domain-list">${domainRows()}</div>${policyStatus()}<p class="note section-space">Máy của con nhận danh sách mới trong vòng 60 giây.</p></section><section class="panel section-space"><div class="between"><h2>6 nhóm nội dung &amp; SafeSearch</h2>${badge(server.authenticated ? 'Áp dụng trên máy con' : 'Dữ liệu mẫu', server.authenticated ? 'green' : 'yellow')}</div><p class="note section-space">Mặc định cho trẻ 6–11 tuổi: chặn cả 6 nhóm. Tắt chặn một nhóm thì mọi trang trong nhóm đó mở lại.</p><div class="category-grid section-space">${server.authenticated
-      ? Object.entries(CATEGORY_LABELS).map(([key, label]) => { const blocked = (server.policy.blocked_categories || []).includes(key); return `<div class="category-pill"><div class="between"><strong>${label}</strong><button type="button" class="toggle" role="switch" aria-checked="${!blocked}" aria-label="Cho phép nhóm ${label}" data-action="toggle-server-category" data-key="${key}"></button></div><p class="note">${blocked ? 'Đang chặn' : 'Cho phép'}</p></div>`; }).join('')
+    return intro('Một thế giới số vừa tầm con.', 'Chặn theo nhóm nội dung và theo từng tên miền, kể cả mọi miền con.') + childSelector() + `<section class="panel"><div class="toolbar"><h2>Tên miền bố mẹ tự thêm</h2><div class="row"><input id="domain-search" type="search" placeholder="Tìm tên miền…" aria-label="Tìm tên miền" value="${esc(domainFilter)}"><button class="btn soft small" data-action="add-domain">${icon('plus')} Thêm miền chặn</button></div></div><div class="error" id="web-error" role="alert"></div><div id="domain-list">${domainRows()}</div>${policyStatus()}<p class="note section-space">Máy của con nhận danh sách mới trong vòng 60 giây.</p></section><section class="panel section-space"><div class="between"><h2>6 nhóm phân loại &amp; SafeSearch</h2>${badge(server.authenticated ? 'Áp dụng trên máy con' : 'Dữ liệu mẫu', server.authenticated ? 'green' : 'yellow')}</div><p class="note section-space">Mặc định cho trẻ 6–11 tuổi: mở Giáo dục và Chưa phân loại, chặn bốn nhóm còn lại. Bố mẹ bật tắt được từng danh sách.</p><div class="category-grid section-space">${server.authenticated
+      ? TOPIC_GROUPS.map(g => `<div class="category-pill"><strong>${g.label}</strong>${g.note ? `<p class="note">${g.note}</p>` : g.lists.map(key => { const blocked = (server.policy.blocked_categories || []).includes(key), label = CATEGORY_LABELS[key]; return `<div class="between topic-line"><span class="note">${g.lists.length > 1 ? label + ': ' : ''}${blocked ? 'đang chặn' : 'cho phép'}</span><button type="button" class="toggle" role="switch" aria-checked="${!blocked}" aria-label="Cho phép ${label}" data-action="toggle-server-category" data-key="${key}"></button></div>`; }).join('')}</div>`).join('')
       : state.groups.map((g, i) => { const allowed = c.groupRules?.[g] ?? i < 2; return `<div class="category-pill"><div class="between"><strong>${g}</strong>${toggle(allowed, 'toggle-group', i, 'Cho phép nhóm ' + g)}</div><p class="note">${allowed ? 'Cho phép' : 'Chặn'} (mẫu)</p></div>`; }).join('')}</div><div class="list-row section-space"><div><h3>SafeSearch</h3><p class="sub">Ép Google, YouTube và Bing lọc kết quả không phù hợp lứa tuổi.</p></div>${toggle(server.authenticated ? server.policy.safesearch !== false : c.safeSearch, server.authenticated ? 'toggle-server-safesearch' : 'safe-search', 0, 'Bật SafeSearch')}</div></section>`;
   }
 
@@ -603,7 +629,7 @@
       const blockedCount = rep.blocked.total;
       const reqCount = rep.requests.length;
       const topApps = rep.top_apps.map(a => [a.subject, a.minutes]);
-      const topDoms = rep.top_domains.map(d => [d.subject, d.count]);
+      const topDoms = rep.top_domains.map(d => [d.group ? `${d.subject} (${d.group.toLowerCase()})` : d.subject, d.count]);
       const maxApp = topApps[0]?.[1] || 1;
       const maxDom = topDoms[0]?.[1] || 1;
 
@@ -642,8 +668,9 @@
         if (!a.old_value || !a.new_value) return [];
         let before, after;
         try { before = JSON.parse(a.old_value); after = JSON.parse(a.new_value); } catch { return []; }
-        const labels = { daily_limit_minutes: 'Phút ngày thường', weekend_limit_minutes: 'Phút cuối tuần', blocked_domains: 'Tên miền chặn', blocked_apps: 'Ứng dụng chặn', blocked_categories: 'Nhóm chặn', safesearch: 'SafeSearch', schedule: 'Lịch tuần' };
+        const labels = { daily_limit_minutes: 'Phút ngày thường', weekend_limit_minutes: 'Phút cuối tuần', blocked_domains: 'Tên miền chặn', blocked_apps: 'Ứng dụng chặn', blocked_categories: 'Nhóm chặn', safesearch: 'SafeSearch', schedule: 'Lịch tuần', app_budgets: 'Giờ theo nhóm ứng dụng' };
         const show = (k, v) => k === 'schedule' ? (v ? `${v.flat().filter(Boolean).length / 2} giờ/tuần` : 'không giới hạn')
+          : k === 'app_budgets' ? (v || []).map(b => `${APP_GROUPS.find(g => g.key === b.group)?.label || b.group} ${b.minutes === null ? 'không giới hạn' : b.minutes + ' phút'} (${b.apps.length} ứng dụng)`).join(', ') || 'chưa đặt'
           : k === 'blocked_apps' ? (v || []).map(x => x.name).join(', ') || 'không có'
           : k === 'blocked_categories' ? (v || []).map(x => CATEGORY_LABELS[x] || x).join(', ') || 'không có'
           : Array.isArray(v) ? v.join(', ') || 'không có' : v === true ? 'bật' : v === false ? 'tắt' : v;
@@ -1273,6 +1300,31 @@
       const cur = server.policy.blocked_apps || [];
       if (cur.some(a => a.name === name)) { errEl.textContent = 'Ứng dụng này đã có trong danh sách.'; return; }
       await savePolicyPart({ blocked_apps: [...cur, { name, sha256: sha256 || null, label: label || null }] }, `Đã chặn ${name}`);
+      return;
+    }
+
+    // 4c. Ngân sách giờ theo nhóm ứng dụng
+    if (form.id === 'budget-form') {
+      const errEl = $('#budget-error');
+      errEl.textContent = '';
+      const budgets = [], seen = new Set();
+      for (const g of APP_GROUPS) {
+        const raw = String(f.get('minutes-' + g.key) || '').trim();
+        const minutes = raw === '' ? null : Number(raw);
+        if (minutes !== null && !(Number.isInteger(minutes) && minutes >= 0 && minutes <= 1440)) { errEl.textContent = `${g.label}: số phút phải từ 0 đến 1440.`; return; }
+        const old = (server.policy.app_budgets || []).find(b => b.group === g.key)?.apps || [];
+        const apps = [];
+        for (const line of String(f.get('apps-' + g.key) || '').split('\n').map(x => x.trim().toLowerCase()).filter(Boolean)) {
+          const m = line.match(/^([^\\/:*?"<>|]+\.exe)(?:\s+([0-9a-f]{64}))?$/);
+          if (!m) { errEl.textContent = `${g.label}: “${line.slice(0, 40)}” chưa đúng. Mỗi dòng là một tên file kết thúc bằng .exe.`; return; }
+          if (seen.has(m[1])) { errEl.textContent = `${m[1]} bị nhập hai lần. Mỗi ứng dụng chỉ thuộc một nhóm.`; return; }
+          seen.add(m[1]);
+          apps.push({ name: m[1], sha256: m[2] || null, label: old.find(a => a.name === m[1])?.label || null });
+        }
+        if (minutes !== null && !apps.length) { errEl.textContent = `${g.label}: nhập ít nhất một ứng dụng để đếm giờ.`; return; }
+        if (apps.length) budgets.push({ group: g.key, minutes, apps });
+      }
+      await savePolicyPart({ app_budgets: budgets }, 'Đã lưu giờ theo nhóm ứng dụng');
       return;
     }
 

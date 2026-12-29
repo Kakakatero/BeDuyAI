@@ -17,11 +17,13 @@ tray_ui.py (quyền user của trẻ) ─ biểu tượng khay + popup HTML/CSS
 | `dns_proxy.py` | Chặn miền (cả miền con), SafeSearch bằng CNAME, ghi log mọi truy vấn, chuyển tiếp miền hợp lệ | DNS/UDP 53 |
 | `app_monitor.py` | Liệt kê tiến trình (psutil), SHA-256 file exe, đóng app bị chặn | không |
 | `quota_manager.py` | Đếm giờ bằng `time.monotonic()`, ngày và lịch 7×48 theo giờ server (`ServerClock`), nhắc 10/5/1 phút, ân hạn 60 giây | không |
+| `group_budget.py` | Ngân sách giờ theo nhóm ứng dụng (học tập, trò chơi, giải trí), mỗi nhóm một bộ đếm riêng | không |
+| `go_cai_dat.py` | Gỡ cài đặt bằng mật khẩu phụ huynh (mục 5) | HTTP(S) |
 | `local_cache.py` | SQLite: policy đã lưu, hàng đợi event (event_id không trùng), log DNS; tự xóa sau 90 ngày | không |
 | `offline_handler.py` | Gọi server, biết đang online/offline, gửi bù event theo lô 100 (chống trùng bằng `event_id`) | HTTP(S)/TCP |
 | `websocket_client.py` | Nhận lệnh khẩn (khóa ngay, cộng giờ), trả lời processing/applied/failed, tự kết nối lại | WebSocket/TCP |
 | `tray_ui.py` + `templates/` | Biểu tượng khay, thông báo, popup HTML + CSS thuần | HTTP tới 127.0.0.1 |
-| `blocked_domains.json` | 232 miền, 6 nhóm; nhóm người lớn là 39 miền mô phỏng `.example` (mục 5) | |
+| `blocked_domains.json` | 6 danh sách chặn, 232 miền; danh sách `education` 35 miền học tập; `groups` xếp chúng vào 6 nhóm phân loại của đề; nhóm người lớn là 39 miền mô phỏng `.example` (mục 5) | |
 | `config.json` | Cấu hình (giải thích ở dưới) | |
 
 ## 1. Cài đặt
@@ -112,7 +114,7 @@ Thử chặn app đã đổi tên (câu hỏi vấn đáp "đổi notepad.exe th
 4. Trong ~2 giây tiến trình bị đóng, Tray UI báo "đã đổi tên thành game.exe nhưng vẫn nhận ra nhờ mã SHA-256".
    `ping.exe` gốc trong `C:\Windows` vẫn chạy bình thường (agent không đụng tới thư mục Windows).
 
-Kiểm thử tự động (không cần server, không cần quyền admin, cần `pip install pytest`):
+Kiểm thử tự động (không cần server, không cần quyền admin, cần `pip install pytest websockets`):
 
 ```bash
 cd agent
@@ -130,6 +132,8 @@ python -m pytest -v
 - `test_policy_sync.py` (12 test): theo mặc định của server ở phiên bản 0, máy còn giữ mặc định cũ, ghép đôi lại với gia đình khác, policy cũ hoặc sai chữ ký bị từ chối, khởi động lại lúc mất mạng.
 - `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
 - `test_bypass.py` (16 test): tên miền DoH, proxy, VPN luôn bị chặn dù bố mẹ không bật nhóm nào; không chặn nhầm `www.google.com`, `classroom.google.com`, `cloudflare.com`; bố mẹ mở riêng 1 miền được; danh sách này không phải nhóm thứ 7.
+- `test_group_budget.py` (10 test): hai bộ đếm chạy độc lập, nhắc 5/1 phút, hết 45 phút thì chỉ đóng trò chơi, khởi động lại hay lùi ngày không được thêm giờ, đổi tên file vẫn đúng nhóm.
+- `test_go_cai_dat.py` (4 test): sai mật khẩu thì không đổi gì, trả DNS trước khi dừng service, bước nào lỗi thì chạy lại được.
 - `test_heartbeat_usage.py` (2 test): heartbeat có số giây đã dùng và ngày sử dụng khi có bộ đếm; bỏ các trường này khi chưa có số liệu.
 - `test_dns_ttl.py` (3 test): giới hạn TTL và xóa cache DNS khi nhận luật mới.
 
@@ -183,6 +187,8 @@ Bắt gói bằng Wireshark: gói giữa trình duyệt và proxy đi trên loop
 
 Chép thư mục `agent` vào `C:\Program Files\BeDuyAI\agent` và cài gói vào Python bản "for all users" (không dùng `.venv` trong repo). Service chạy dưới SYSTEM, nên ai sửa được file `.py`, `config.json`, `blocked_domains.json` hay gói Python của nó là gỡ được luật chặn và chạy code với quyền cao nhất máy. `C:\Program Files` chỉ cho nhóm Users đọc. Gốc ổ phụ như `D:\` thì Windows mặc định cho Users quyền ghi `(RX,W)`, nên không chạy service từ repo trên ổ D:. Kiểm bằng `icacls "C:\Program Files\BeDuyAI\agent"`: các dòng `BUILTIN\Users` chỉ được có quyền đọc `(RX)` hoặc `(GR,GE)`, không có `W`, `M` hay `F`.
 
+Các lệnh dưới đây chạy được trong cả Command Prompt và PowerShell. Trong PowerShell phải gõ `sc.exe`, vì `sc` ở đó là lệnh khác. Nếu máy đã cài gói cho riêng một tài khoản, `pip` sẽ báo "already satisfied" và service không thấy gói; khi đó đặt `$env:PYTHONNOUSERSITE="1"` trong PowerShell rồi chạy lại `python -m pip install -r requirements.txt`.
+
 ```bash
 pywin32_postinstall -install
 ```
@@ -200,11 +206,11 @@ reg add HKLM\SYSTEM\CurrentControlSet\Services\BeDuyAIAgent /v Environment /t RE
 Tự khởi động lại khi bị tắt (Service Recovery Options của SCM), và tự chạy khi bật máy:
 
 ```bash
-sc failure BeDuyAIAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000
+sc.exe failure BeDuyAIAgent reset= 86400 actions= restart/5000/restart/5000/restart/5000
 ```
 
 ```bash
-sc config BeDuyAIAgent start= auto
+sc.exe config BeDuyAIAgent start= auto
 ```
 
 Cho service chạy cả trong Safe Mode with Networking (M3 mục 5). Safe Mode chỉ bật những service có tên trong `SafeBoot`; không có khóa này thì trẻ vào Safe Mode là không bị đếm giờ, không bị đóng app:
@@ -226,13 +232,13 @@ python agent_service.py restart
 Chỉ SYSTEM và Administrators được ghi thư mục dữ liệu, tài khoản thường (trẻ) chỉ được đọc (SID dùng được trên mọi ngôn ngữ Windows):
 
 ```bash
-icacls C:\ProgramData\BeDuyAI /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F *S-1-5-32-545:(OI)(CI)RX
+icacls C:\ProgramData\BeDuyAI /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" "*S-1-5-32-545:(OI)(CI)RX"
 ```
 
 Thư mục `private` (token thiết bị, `agent_cache.db`, `agent.log`): trẻ **không** được đọc. Đọc được token thì trẻ giả làm máy để gửi sự kiện giả, hoặc nối WebSocket thay agent rồi báo "đã khóa" mà không khóa. Chạy sau khi service đã chạy 1 lần (thư mục đã được tạo):
 
 ```bash
-icacls C:\ProgramData\BeDuyAI\private /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F
+icacls C:\ProgramData\BeDuyAI\private /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F"
 ```
 
 Sau bước này chạy `console` hay `pair` phải mở cửa sổ Administrator.
@@ -256,6 +262,14 @@ reg add "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /v Locked /t REG_D
 ```
 
 Kiểm tra: mở `chrome://policy` hoặc `edge://policy` thấy `DnsOverHttpsMode = off`; Firefox mở `about:policies`. Khi gỡ agent thì xóa các khóa này: `reg delete "HKLM\SOFTWARE\Policies\Google\Chrome" /v DnsOverHttpsMode /f`, làm tương tự với Edge, và `reg delete "HKLM\SOFTWARE\Policies\Mozilla\Firefox\DNSOverHTTPS" /f`.
+
+**Gỡ cài đặt bằng mật khẩu phụ huynh.** Mở cửa sổ Administrator trên máy của con, lúc máy chủ đang chạy:
+
+```bash
+python "C:\Program Files\BeDuyAI\agent\go_cai_dat.py"
+```
+
+Máy chủ kiểm mật khẩu, thu hồi token và ghi nhật ký. Đúng mật khẩu thì script trả DNS về tự động, dừng và xóa service, xóa khóa Safe Mode và `C:\ProgramData\BeDuyAI`. Sai mật khẩu hoặc không nối được máy chủ thì không đổi gì; sai 5 lần thì phải đợi 15 phút. Sau đó xóa tay thư mục chương trình và các khóa chính sách trình duyệt ở trên. Người có quyền Administrators vẫn gỡ được bằng lệnh Windows mà không cần mật khẩu, nên tài khoản của trẻ không được có quyền này.
 
 Tray UI: service tự mở `tray_ui.py` (bằng `pythonw.exe`) trong phiên của người đang ngồi trước máy, kể cả tài khoản bố mẹ, và mở lại nếu bị tắt, nên không cần shortcut Startup. Chạy `console` thì phải tự mở `python tray_ui.py`.
 Tài khoản của trẻ **không** được thuộc nhóm Administrators.
@@ -312,6 +326,7 @@ Agent chỉ gọi các đường `/agent/...`, `/enroll`, `/token/refresh`. Đư
 }
 ```
 
+- `app_budgets`: vd `[{"group": "game", "minutes": 45, "apps": [{"name": "game.exe"}]}]`. `group` là `study`, `game` hoặc `fun`; `minutes` là `null` thì chỉ đếm, không giới hạn riêng. Đếm theo cửa sổ đang ở trước mặt trẻ, hết giờ thì chỉ đóng ứng dụng của nhóm đó. Thời gian của mọi nhóm vẫn tính vào tổng giờ trong ngày.
 - `blocked_apps`: chặn nếu khớp **tên** hoặc **SHA-256** (một trong hai). `allowed_apps`: chỉ theo SHA-256 (cho phép theo tên thì đổi tên là lọt), ưu tiên hơn `blocked_apps`.
 - `safesearch`: thiếu khóa này thì agent coi như `true`.
 
@@ -377,7 +392,7 @@ Khi mất liên lạc với máy chủ, agent giữ luật đã lưu. Các giớ
 - `app_start`/`app_stop` tính mọi app ngoài `C:\Windows` trong phiên của trẻ, kể cả app chạy nền (driver, cập nhật...). Lúc agent vừa khởi động, mọi app đang mở đều sinh `app_start` (máy thử: 36 app). Tắt agent thì app đang mở không có `app_stop`.
 - `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
 - Xin thêm giờ: mã Dashboard hiện đã nối nút "Cho +15 phút" tới lệnh `add_time`, và có form đặt `blocked_apps`. Phần agent đã đo lệnh qua API ở loopback; chưa nghiệm thu trọn luồng bấm trên web tới máy trẻ qua Wi-Fi.
-- Chưa chạy trọn luồng với server HTTPS/WSS trên máy Trình. Lệnh khẩn và `wipe_data` đã đo bằng server thật trên cùng máy ngày 04/12 qua HTTP/WS; TLS mới thử bằng server giả trong test.
+- Đã chạy với server HTTPS/WSS trên máy Trình ngày 28/12 (`docs/measurements/M4_M5_hai_may.md`): lệnh cộng giờ, mất mạng, tắt server, service tự bật lại. `wipe_data` mới đo trên cùng một máy ngày 04/12 qua HTTP/WS.
 - `wipe_data` lúc máy trẻ offline: có mạng lại, heartbeat có thể gửi sự kiện cũ lên trước khi WebSocket nhận lệnh xóa. Server bỏ các sự kiện có `ts` cũ hơn lúc bố mẹ bấm xóa (đã thử với server thật trên cùng máy). `ts` lấy theo đồng hồ Windows, nên nếu đồng hồ máy trẻ chạy nhanh hơn giờ thật thì server không nhận ra sự kiện cũ và vẫn lưu (thử ngày 28/12 với đồng hồ nhanh 1 ngày).
 - Sau `wipe_data`, nhịp tim kế tiếp vẫn gửi `used_sec` của hôm nay, gồm cả phần dùng trước lúc xóa, nên tổng số phút hôm nay hiện lại trên web. Agent giữ bộ đếm để trẻ không được dùng lại từ đầu ngày, và trang của trẻ cần số này để khớp với giờ còn lại trên máy. Các ngày trước không quay lại.
 - Agent chờ mỗi request gửi sự kiện tối đa 10 giây. Nếu server nhận được lô nhưng xử lý chậm hơn mức đó, lô cũ có thể được lưu sau khi agent đã báo xóa xong. Chưa gặp khi thử.

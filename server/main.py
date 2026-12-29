@@ -137,6 +137,7 @@ with db() as conn:
         "ALTER TABLE policies ADD COLUMN blocked_apps TEXT",
         "ALTER TABLE policies ADD COLUMN blocked_categories TEXT",
         "ALTER TABLE policies ADD COLUMN safesearch INTEGER DEFAULT 1",
+        "ALTER TABLE policies ADD COLUMN app_budgets TEXT",
     ]:
         try:
             conn.execute(col_sql)
@@ -182,7 +183,8 @@ def heartbeat(hb: Heartbeat, request: Request):
 ### Gửi dữ liệu với POST - End
 
 ### Chính sách: giờ, lịch, tên miền, ứng dụng, nhóm nội dung
-# Đúng 6 nhóm trong agent/blocked_domains.json của Trí. Mặc định cho trẻ 6-11 tuổi: chặn cả 6.
+# Đúng 6 danh sách chặn trong agent/blocked_domains.json. Mặc định cho trẻ 6-11 tuổi: chặn cả 6.
+# Sáu nhóm phân loại của đề (giáo dục, giải trí...) nằm ở server/phan_loai.py.
 CATEGORIES = ("social", "game", "adult", "gambling", "shopping", "streaming")
 
 
@@ -190,6 +192,13 @@ class BlockedApp(BaseModel):
     name: str = Field(min_length=1, max_length=120)                             # vd "game.exe"
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-fA-F]{64}$")      # nhận ra cả khi đổi tên
     label: str | None = Field(default=None, max_length=80)                      # tên hiện cho trẻ
+
+
+class AppBudget(BaseModel):
+    """Ngân sách mỗi ngày của một nhóm ứng dụng. minutes = None: chỉ đếm giờ, không giới hạn riêng."""
+    group: Literal["study", "game", "fun"]
+    minutes: int | None = Field(default=None, ge=0, le=1440)
+    apps: list[BlockedApp] = Field(default=[], max_length=100)
 
 
 class PolicyIn(BaseModel):
@@ -201,6 +210,16 @@ class PolicyIn(BaseModel):
     blocked_apps: list[BlockedApp] | None = Field(default=None, max_length=200)
     blocked_categories: list[Literal["social", "game", "adult", "gambling", "shopping", "streaming"]] | None = None
     safesearch: bool | None = None
+    app_budgets: list[AppBudget] | None = Field(default=None, max_length=3)
+
+    @field_validator("app_budgets")
+    @classmethod
+    def one_group_per_app(cls, v):
+        groups = [b.group for b in v or []]
+        names = [a.name.lower() for b in v or [] for a in b.apps]
+        if len(set(groups)) != len(groups) or len(set(names)) != len(names):
+            raise ValueError("Mỗi nhóm chỉ khai một lần, mỗi ứng dụng chỉ thuộc một nhóm")
+        return v
 
     @field_validator("schedule")
     @classmethod
@@ -221,6 +240,7 @@ def load_policy(conn, owner_id):
         "blocked_apps": [],
         "blocked_categories": list(CATEGORIES),
         "safesearch": True,
+        "app_budgets": [],
     }
     if row is None:
         return p
@@ -237,6 +257,8 @@ def load_policy(conn, owner_id):
         p["blocked_categories"] = json.loads(row["blocked_categories"])
     if row["safesearch"] is not None:
         p["safesearch"] = bool(row["safesearch"])
+    if row["app_budgets"]:
+        p["app_budgets"] = json.loads(row["app_budgets"])
     return p
 
 
@@ -253,10 +275,13 @@ def put_policy(p: PolicyIn, request: Request):
     with db() as conn:
         current = load_policy(conn, user["id"])
         merged = {**current, **p.model_dump(exclude_none=True)}  # trường không gửi thì giữ giá trị cũ
+        if p.app_budgets is not None:  # exclude_none bỏ mất minutes = None ("không giới hạn"), nên ghi lại
+            merged["app_budgets"] = [{"group": b.group, "minutes": b.minutes,
+                                      "apps": [a.model_dump(exclude_none=True) for a in b.apps]} for b in p.app_budgets]
         conn.execute(
             "INSERT INTO policies (owner_id, version, daily_limit_minutes, blocked_domains, "
-            "weekend_limit_minutes, schedule_json, blocked_apps, blocked_categories, safesearch) "
-            "VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?) "
+            "weekend_limit_minutes, schedule_json, blocked_apps, blocked_categories, safesearch, app_budgets) "
+            "VALUES (?, 1, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(owner_id) DO UPDATE SET "
             "version = version + 1, "
             "daily_limit_minutes = excluded.daily_limit_minutes, "
@@ -265,12 +290,14 @@ def put_policy(p: PolicyIn, request: Request):
             "schedule_json = excluded.schedule_json, "
             "blocked_apps = excluded.blocked_apps, "
             "blocked_categories = excluded.blocked_categories, "
-            "safesearch = excluded.safesearch",
+            "safesearch = excluded.safesearch, "
+            "app_budgets = excluded.app_budgets",
             (user["id"], merged["daily_limit_minutes"], json.dumps(merged["blocked_domains"]),
              merged["weekend_limit_minutes"],
              json.dumps(merged["schedule"]) if merged["schedule"] is not None else None,
              json.dumps(merged["blocked_apps"], ensure_ascii=False),
-             json.dumps(merged["blocked_categories"]), int(merged["safesearch"])),
+             json.dumps(merged["blocked_categories"]), int(merged["safesearch"]),
+             json.dumps(merged["app_budgets"], ensure_ascii=False)),
         )
         new = load_policy(conn, user["id"])
         audit(conn, user["id"], "policy_updated",
@@ -553,6 +580,42 @@ async def remove_device(device_id: str, request: Request):
     return {"removed": device_id}
 
 
+class UninstallIn(BaseModel):
+    password: str = Field(min_length=1, max_length=128)
+
+
+@app.post("/agent/uninstall")
+async def agent_uninstall(u: UninstallIn, request: Request):
+    """Gỡ BeDuyAI hợp pháp (đề F4): bố mẹ nhập mật khẩu ngay trên máy của con.
+
+    Token cho biết máy nào, từ đó biết tài khoản bố mẹ. Đúng mật khẩu thì thu hồi token của máy và ghi nhật ký.
+    Sai mật khẩu thì tính như đăng nhập sai: 5 lần là khóa 15 phút, nên con không thử mò được.
+    Máy vẫn còn trong danh sách trên web để bố mẹ xem lại báo cáo cũ.
+    """
+    device_id, owner_id = device_auth(request)
+    ip = client_ip(request)
+    with db() as conn:
+        row = conn.execute("SELECT email, password_hash FROM users WHERE id = ?", (owner_id,)).fetchone()
+        key = row["email"].strip().lower()
+        if ip_blocked(conn, ip) or login_locked_for(conn, key) > 0:
+            raise HTTPException(status_code=429, detail="Nhập sai quá nhiều lần, đợi 15 phút rồi thử lại")
+        try:
+            ok = ph.verify(row["password_hash"], u.password)
+        except Exception:
+            ok = False
+        if ok:
+            conn.execute("DELETE FROM login_failures WHERE email = ?", (key,))
+            conn.execute("UPDATE device_tokens SET revoked = 1 WHERE device_id = ?", (device_id,))
+        else:
+            record_login_failure(conn, key, ip)
+        audit(conn, owner_id, "agent_uninstalled" if ok else "uninstall_denied", device_id, ip=ip)
+    # Báo lỗi SAU khi ra khỏi 'with' để lần sai vẫn được lưu lại
+    if not ok:
+        raise HTTPException(status_code=403, detail="Sai mật khẩu phụ huynh")
+    await close_agent(device_id)
+    return {"uninstalled": device_id}
+
+
 @app.delete("/events")
 async def clear_events(request: Request):
     """Nút 'Xóa toàn bộ dữ liệu của con tôi': xóa trên server và ra lệnh agent xóa bộ đệm."""
@@ -794,6 +857,7 @@ def to_agent_policy(p: dict) -> dict:
         "safesearch": p["safesearch"],
         "blocked_apps": p["blocked_apps"],
         "allowed_apps": [],
+        "app_budgets": p["app_budgets"],
     }
 
 def device_auth(request: Request):
@@ -1390,6 +1454,9 @@ def minutes_per_day(conn, scope, args, day_list):
     return {r["day"]: r["sec"] for r in rows}, "app_stop"
 
 
+from phan_loai import group_label  # noqa: E402
+
+
 @app.get("/reports/summary")
 def report_summary(request: Request, days: int = Query(7, ge=1, le=90),
                    device_id: str | None = None):
@@ -1431,7 +1498,8 @@ def report_summary(request: Request, days: int = Query(7, ge=1, le=90),
         "days": [{"date": d, "minutes": minutes(per_day.get(d))} for d in day_list],
         "weeks": [{"week": w, "minutes": minutes(sec)} for w, sec in weeks.items()],
         "top_apps": [{"subject": r["subject"], "minutes": minutes(r["sec"])} for r in top_apps],
-        "top_domains": [{"subject": r["subject"], "count": r["n"]} for r in top_domains],
+        "top_domains": [{"subject": r["subject"], "count": r["n"], "group": group_label(r["subject"])}
+                        for r in top_domains],
         "blocked": {
             "apps": blocked.get("blocked_app", 0),
             "domains": blocked.get("blocked_domain", 0),

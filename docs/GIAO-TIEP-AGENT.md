@@ -1,7 +1,7 @@
-# Giao tiếp giữa agent và máy chủ (bản tuần 3)
+# Giao tiếp giữa agent và máy chủ (bản cuối)
 
 Người viết: Trình. Người đọc: Trí (agent Windows), Duy (web). Việc Checklist: T2-12, T3-11, T3-12.
-Trạng thái: **đã chạy thật trên server và có test tự động** (45 test). Chỗ nào chưa làm thì ghi rõ ở mục 9.
+Trạng thái: đã chạy thật giữa máy Mac và máy Windows ngày 26/12 và 28/12, có test tự động. Giới hạn ghi ở mục 11.
 
 Mọi nội dung gửi và nhận là JSON. Trang thử API có sẵn ở `/docs` của server.
 
@@ -10,12 +10,13 @@ Mọi nội dung gửi và nhận là JSON. Trang thử API có sẵn ở `/docs
 Trên máy Trình (macOS), chạy cho các máy khác trong cùng mạng gọi được:
 
 ```
-uvicorn main:app --host 0.0.0.0 --port 8000
+BEDUYAI_COOKIE_SECURE=1 uvicorn main:app --app-dir server --host 0.0.0.0 --port 8443 \
+  --ssl-keyfile certs/server.key --ssl-certfile certs/server.crt
 ```
 
-`server_url` trong `config.json` của agent là `http://<IP máy Trình>:8000`.
+`server_url` trong `config.json` của agent là `https://<IP máy Trình>:8443`, `server_ca_file` trỏ tới `ca.crt` của nhóm.
 Xem IP: `ipconfig getifaddr en0` trên Mac. Hai máy phải cùng mạng Wi-Fi/LAN.
-Lab chưa có TLS nên dùng `http://`. Tuần sau thêm TLS.
+Cách tạo chứng chỉ ở mục "Chạy bằng https" trong `README.md`. Chạy thử trên cùng một máy thì dùng `http://127.0.0.1:8000` cũng được.
 
 **Khóa ký chính sách:** hai bên phải có cùng giá trị biến môi trường `BEDUYAI_POLICY_KEY`
 (Trình gửi riêng cho Trí, không đưa lên Git). Trên Windows: `setx BEDUYAI_POLICY_KEY "chuỗi"` rồi mở lại terminal.
@@ -36,7 +37,7 @@ Lab chưa có TLS nên dùng `http://`. Tuần sau thêm TLS.
 |---|---|---|---|---|
 | POST | `/enroll` | không (mã ghép đôi là giấy phép) | `{"code","device_id"}` | `{"paired":true,"device_id","access_token","refresh_token","token_type":"Bearer","access_expires_in_sec":900}` |
 | POST | `/token/refresh` | không (refresh token) | `{"refresh_token"}` | cặp token mới, cùng dạng như trên |
-| GET | `/agent/policy?device_id=...&applied_version=N` | Bearer | | `{"policy":{...},"signature":"<hex>"}` |
+| GET | `/agent/policy?device_id=...&applied_version=N&used_sec=S&usage_day=YYYY-MM-DD` | Bearer | | `{"policy":{...},"signature":"<hex>"}` |
 | POST | `/agent/events` | Bearer | `{"device_id","events":[...]}` | `{"received","stored","duplicate"}` |
 | POST | `/heartbeat` | Bearer | `{"device_id","agent_version"}` | `{"received":true}` (không bắt buộc dùng, `GET /agent/policy` đã tính là nhịp tim) |
 
@@ -76,8 +77,8 @@ Phản hồi của `GET /agent/policy`:
 ```
 
 - `schedule`: 7 chuỗi (thứ 2 đến chủ nhật), mỗi chuỗi 48 ký tự `1`/`0` (mỗi ô 30 phút, `1` là được dùng). `null` nghĩa là luôn được dùng.
-- `policy_version` bằng 0: phụ huynh chưa đặt luật, server trả giá trị mặc định (120 phút). Agent giữ luật mặc định trong `config.json` như hiện tại.
-- Hiện tại **chỉ các trường này đổi được từ web**: `quota_minutes`, `schedule`, `extra_blocked_domains`. Các trường còn lại (`blocked_categories`, `allowed_domains`, `safesearch`, `blocked_apps`, `allowed_apps`) server đang trả giá trị mặc định cố định, sẽ nối với web sau.
+- `policy_version` bằng 0: phụ huynh chưa đặt luật, server trả giá trị mặc định (120 phút) có chữ ký và agent áp theo.
+- Đổi được từ web: `quota_minutes`, `schedule`, `extra_blocked_domains`, `blocked_categories`, `blocked_apps`, `safesearch`, `app_budgets` (ngân sách giờ theo nhóm ứng dụng, xem `agent/README.md`).
 - `child_id` hiện luôn là `null` (chưa gắn bé với thiết bị).
 
 **Kiểm tra chữ ký (đúng với `verify_hmac` trong `agent_service.py`):**
@@ -128,7 +129,7 @@ Mỗi sự kiện đúng 7 trường theo đề, cộng `event_id` chỉ dùng �
 ```python
 import hashlib, hmac, json, os, requests
 
-BASE = "http://IP-MAY-TRINH:8000"
+BASE = "http://127.0.0.1:8000"   # qua https thì thêm verify="certs/ca.crt" vào mỗi lệnh gọi
 KEY = os.environ["BEDUYAI_POLICY_KEY"].encode()
 
 
@@ -164,17 +165,27 @@ tokens = r.json()
 Trên máy Trình, muốn thử khi chưa có web: tạo mã ghép đôi bằng `curl`
 (đăng nhập tài khoản phụ huynh trước, `-c cookies.txt`, rồi `curl -b cookies.txt -X POST http://127.0.0.1:8000/pairing-codes`).
 
-## 9. Chưa làm (sẽ có sau)
+## 9. Lệnh khẩn qua WebSocket
 
-- **WebSocket** `/ws/agent` cho lệnh khẩn dưới 5 giây (khóa ngay, cộng giờ), có chữ ký HMAC giống chính sách. Hiện agent chỉ nhận luật qua lần hỏi 60 giây.
-- **TLS 1.2+ và ghim chứng chỉ.** Hiện dùng `http://`, nên chữ ký HMAC là lớp bảo vệ toàn vẹn duy nhất.
-- Nhịp tim chưa mang theo quota đã dùng (chỉ có `applied_version`); server chưa trả "danh sách lệnh chờ".
-- Gắn bé (`child_id`) với thiết bị; luật theo từng bé.
-- Giới hạn số lần thử mã ghép đôi sai (chống đoán mã).
+Agent mở `/ws/agent?device_id=...` với header `Authorization: Bearer <access token>` và giữ kết nối. Máy chủ đẩy lệnh xuống:
 
-## 10. Cần Trí xác nhận
+```json
+{"command": {"command_id": "c-17", "type": "add_time", "minutes": 15}, "signature": "<hex>"}
+```
 
-1. Lưu cặp token ở đâu trong agent (file nào, có bảo vệ không)? Đề xuất: bảng `kv` trong SQLite cục bộ của agent.
-2. Chấp nhận `child_id` là `null` trong sự kiện cho đến khi có tính năng gắn bé?
-3. Agent có cần lệnh khẩn dưới 5 giây không? Nếu có, Trình làm WebSocket ở bước kế tiếp; hợp đồng gói lệnh nên chốt cùng `check_command` trong `agent_service.py`.
-4. Agent đổi `server_url` và hai đường dẫn (`/agent/policy`, `/agent/events`) khi nào để Trình và Trí chạy thử ghép hai bên?
+- `type` là `lock_now`, `add_time` (kèm `minutes`, 1 đến 240) hoặc `wipe_data`.
+- Chữ ký tính trên đối tượng `command`, cách tính giống mục 5.
+- Agent báo lại `processing`, rồi `applied` hoặc `failed`.
+- Máy đang tắt thì lệnh nằm ở trạng thái `pending`, nối lại thì máy chủ gửi bù. Một lệnh có thể tới hai lần, agent nhận ra nhờ `command_id` và không làm lại.
+
+Ví dụ lược bớt trường. Dạng đầy đủ ở mục WebSocket trong `agent/README.md`.
+
+## 10. Gỡ cài đặt
+
+`POST /agent/uninstall`, Bearer access token, thân `{"password": "<mật khẩu phụ huynh>"}`. Trả 200 và thu hồi mọi token của máy; 403 nếu sai mật khẩu; 429 nếu sai quá nhiều lần. Cả hai trường hợp đúng và sai đều ghi nhật ký.
+
+## 11. Giới hạn
+
+- Quy tắc đặt chung cho cả tài khoản phụ huynh, chưa tách theo từng bé. Máy đã gắn được với bé; `child_id` của sự kiện do máy chủ ghi theo máy.
+- Khóa HMAC dùng chung nên phải nằm trên máy của trẻ.
+- Token chỉ được kiểm lúc mở WebSocket.

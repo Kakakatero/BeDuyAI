@@ -63,17 +63,27 @@ def idle_seconds():
     return ((ctypes.windll.kernel32.GetTickCount() - info.dwTime) & 0xFFFFFFFF) / 1000
 
 
+def foreground_pid():
+    """Mã tiến trình của cửa sổ đang ở trước (Windows API). Chỉ gửi con số này, không đọc tiêu đề hay nội dung."""
+    pid = ctypes.c_ulong(0)
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    user32.GetWindowThreadProcessId.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+    user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+    return pid.value
+
+
 def fetch_status():
     """Hỏi trạng thái từ Agent Service.
 
-    Request : GET /status?idle=12, header X-Agent-Token: <token đọc từ file local_token>
+    Request : GET /status?idle=12&pid=4321, header X-Agent-Token: <token đọc từ file local_token>
     Response: JSON {"state", "remaining_sec", "notice", "last_blocked", ...}
     Gói tin: HTTP (tầng 7) -> TCP cổng 47800 (tầng 4) -> IP 127.0.0.1 (tầng 3) -> loopback.
     Trả về None nếu service không chạy.
     """
     try:
         token = (DATA_DIR / "local_token").read_text("utf-8").strip()
-        request = urllib.request.Request(f"{STATUS_URL}?idle={int(idle_seconds())}",
+        request = urllib.request.Request(f"{STATUS_URL}?idle={int(idle_seconds())}&pid={foreground_pid()}",
                                          headers={"X-Agent-Token": token})
         with OPENER.open(request, timeout=3) as response:
             return json.load(response)
@@ -150,6 +160,16 @@ def sun_svg(status):
             f'<circle class="cheek" cx="88" cy="130" r="8"/><circle class="cheek" cx="152" cy="130" r="8"/>{face}</svg>')
 
 
+def groups_html(status):
+    """Giờ đã dùng theo nhóm ứng dụng, chỉ hiện khi bố mẹ có đặt nhóm."""
+    lines = ""
+    for g in (status or {}).get("groups") or []:
+        limit = "không giới hạn" if g["limit_sec"] is None else f"{g['limit_sec'] // 60} phút"
+        lines += (f'<div class="line"><span>{html.escape(g["label"])}</span>'
+                  f'<strong>{g["used_sec"] // 60} / {limit}</strong></div>')
+    return f'<section class="tile blue">{lines}</section>' if lines else ""
+
+
 def render_popup(status):
     """Ghép dữ liệu vào templates/tray_popup.html (HTML + CSS thuần, không JavaScript)."""
     page = (AGENT_DIR / "templates" / "tray_popup.html").read_text("utf-8")
@@ -177,6 +197,7 @@ def render_popup(status):
     # html.escape: tên miền lạ không thể chèn thẻ HTML vào popup
     values = {k: html.escape(str(v)) for k, v in values.items()}
     values["sun"] = sun_svg(status)  # SVG tự vẽ, không chứa dữ liệu từ ngoài nên không escape
+    values["groups"] = groups_html(status)  # đã escape bên trong
     return Template(page).safe_substitute(values)
 
 

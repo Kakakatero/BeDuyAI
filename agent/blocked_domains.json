@@ -1,5 +1,25 @@
 {
-  "list_version": 3,
+  "list_version": 4,
+  "groups": [
+    {"key": "education", "label": "Giáo dục", "lists": ["education"], "default_6_11": "allow"},
+    {"key": "entertainment", "label": "Giải trí", "lists": ["streaming"], "default_6_11": "block"},
+    {"key": "social", "label": "Mạng xã hội", "lists": ["social"], "default_6_11": "block"},
+    {"key": "game", "label": "Trò chơi", "lists": ["game"], "default_6_11": "block"},
+    {"key": "unsuitable", "label": "Không phù hợp lứa tuổi", "lists": ["adult", "gambling", "shopping"], "default_6_11": "block"},
+    {"key": "unknown", "label": "Chưa phân loại", "lists": [], "default_6_11": "allow"}
+  ],
+  "education": {
+    "label": "Giáo dục",
+    "domains": [
+      "wikipedia.org", "wiktionary.org", "khanacademy.org", "scratch.mit.edu", "code.org",
+      "duolingo.com", "nationalgeographic.com", "britannica.com", "olm.vn", "hocmai.vn",
+      "vietjack.com", "loigiaihay.com", "violympic.vn", "ioe.vn", "classroom.google.com",
+      "translate.google.com", "kahoot.it", "kahoot.com", "quizizz.com", "quizlet.com",
+      "azota.vn", "zoom.us", "teams.microsoft.com", "geogebra.org", "desmos.com",
+      "edu.vn", "coursera.org", "edx.org", "ted.com", "pbskids.org",
+      "starfall.com", "hoc247.net", "tuyensinh247.com", "shub.edu.vn", "vndoc.com"
+    ]
+  },
   "categories": {
     "social": {
       "label": "Mạng xã hội",

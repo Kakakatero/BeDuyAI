@@ -41,7 +41,8 @@
 | 28/12 | "Kiểm lại repo, mới có cập nhật" | Đối chiếu tài liệu của Duy với code, sửa thời hạn lưu dữ liệu, bổ sung bảng còn thiếu, sửa số test | Trình gộp nhánh và push. Commit `159adb4` |
 | 28/12 | "Kiểm tra lại repo, Trí mới sửa" | Soát thay đổi của Trí. Theo ghi chú trong bảng STRIDE, thêm địa chỉ IP cho mọi mục nhật ký và viết một test | 102/102 pytest passed |
 | 28/12 | Hoàn thiện khai báo AI và nhật ký này | Soạn `server/AI_USAGE.md` và file này | Đọc qua các đoạn hội thoại được ghi nhận, kiểm tra các đầu việc |
-| 28/12 | *[Điền sau buổi demo]* | | |
+| 28/12 | Đo M1, M4, M5 trên hai máy: "chỉ tui làm từng bước" | Đưa lệnh cho từng bước, đọc ảnh Wireshark, nhật ký agent và số đo Trình gửi | Có đủ ảnh M1, ba sự cố của M5 và 30 mẫu lệnh khẩn qua Wi-Fi. 102 test máy chủ và 119 test agent đạt |
+| 28/12 | "Từ phần đã có của Duy, dàn lên template này" | Dàn `BaoCao.docx` theo mẫu, chèn hình và số đo, soạn nháp mục 5.1, 5.3 và cập nhật phụ lục M1, M3, M4, M5 | Các thành viên đọc lại trước khi nộp |
 
 ## 3. Bài học rút ra điều gì
 

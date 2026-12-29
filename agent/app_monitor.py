@@ -26,6 +26,8 @@ import time
 import psutil
 import win32ts
 
+from group_budget import find_group
+
 # Không đụng tới file trong thư mục Windows: tài khoản thường (trẻ) không ghi được vào đó
 # nên không thể đặt game đã đổi tên vào, và đóng nhầm tiến trình hệ thống có thể làm treo máy.
 SYSTEM_ROOT = os.path.normcase(os.environ.get("SystemRoot", r"C:\Windows")) + os.sep
@@ -65,6 +67,8 @@ def track_apps(running, names, mono):
 class AppMonitor:
     def __init__(self):
         self._hash_cache = {}  # đường dẫn exe -> (thời điểm sửa, kích thước, sha256): không tính lại mỗi lần quét
+        self.groups = {}       # pid -> nhóm ứng dụng (group_budget.py), của lần quét gần nhất
+        self.over = frozenset()  # nhóm đã hết ngân sách giờ, agent_service.py cập nhật trước mỗi lần quét
         self.running = {}      # app đang chạy -> lúc mở (monotonic), để tính thời lượng khi tắt
 
     def file_hash(self, path):
@@ -84,9 +88,12 @@ class AppMonitor:
         agent vừa khởi động, nên app_stop của nó không tính số giây trước lúc xóa."""
         self._hash_cache.clear()
         self.running.clear()
+        self.groups = {}
 
     def scan(self, policy, mono=None):
         """Quét tiến trình trong phiên đăng nhập đang dùng: đóng ứng dụng bị chặn, ghi nhận app mở/tắt.
+
+        Ứng dụng thuộc nhóm trong self.over (đã hết ngân sách giờ hôm nay) cũng bị đóng.
 
         Trả về (closed, started, stopped):
           closed : ứng dụng vừa bị đóng, để agent giải thích cho trẻ và ghi sự kiện "blocked_app"
@@ -95,7 +102,9 @@ class AppMonitor:
         """
         session = win32ts.WTSGetActiveConsoleSessionId()
         blocking = bool(policy.get("blocked_apps"))
-        closed, names = [], set()
+        budgets = policy.get("app_budgets") or []
+        hashing = blocking or any(a.get("sha256") for b in budgets for a in b["apps"])
+        closed, names, groups = [], set(), {}
         # Chưa ai đăng nhập -> names rỗng -> mọi app đang ghi nhận được tính là đã tắt
         for proc in (psutil.process_iter(["name", "exe"]) if session != 0xFFFFFFFF else []):
             name, exe = proc.info["name"], proc.info["exe"]
@@ -106,9 +115,17 @@ class AppMonitor:
                     continue  # tiến trình của service (phiên 0) hoặc của người dùng khác
             except Exception:
                 continue  # tiến trình vừa thoát
-            # Chỉ tính SHA-256 khi phụ huynh có chặn app (tính hash mọi file exe khá chậm)
-            sha256 = self.file_hash(exe) if blocking else None
+            # Chỉ tính SHA-256 khi có luật cần so mã băm (tính hash mọi file exe khá chậm)
+            sha256 = self.file_hash(exe) if hashing else None
             verdict = decide(name, sha256, policy) if blocking else None
+            found = find_group(name, sha256, policy) if budgets else None
+            out_of_budget = None
+            if found:
+                groups[proc.pid] = found[0]
+                if not verdict and found[0] in self.over:
+                    out_of_budget = found[0]
+                    by_hash = sha256 and (found[1].get("sha256") or "").lower() == sha256
+                    verdict = found[1], "sha256" if by_hash else "name"
             if not verdict:
                 names.add(name.lower())
                 continue
@@ -125,6 +142,8 @@ class AppMonitor:
                 # Khớp bằng SHA-256 nhưng tên khác tên trong luật -> trẻ đã đổi tên file
                 "renamed": matched_by == "sha256" and bool(rule.get("name")) and rule["name"].lower() != name.lower(),
                 "sha256": sha256,
+                "out_of_budget": out_of_budget,  # nhóm hết giờ, None nếu bị chặn hẳn
             })
+        self.groups = groups
         started, stopped = track_apps(self.running, names, time.monotonic() if mono is None else mono)
         return closed, started, stopped

@@ -7,7 +7,7 @@
 ![Python](https://img.shields.io/badge/Python-3.11-4d587d?style=flat-square)
 ![FastAPI](https://img.shields.io/badge/FastAPI-server-4d587d?style=flat-square)
 ![SQLite](https://img.shields.io/badge/SQLite-database-4d587d?style=flat-square)
-![Tests](https://img.shields.io/badge/pytest-101%20passed-2e9d6a?style=flat-square)
+![Tests](https://img.shields.io/badge/pytest-107%20passed-2e9d6a?style=flat-square)
 
 </div>
 
@@ -28,7 +28,7 @@ Các tài khoản này chỉ dùng để thử trên máy của bạn. Máy mẫ
 
 ## Kiến trúc
 
-![Sơ đồ kiến trúc BeDuyAI](docs/so-do-kien-truc.png)
+![Sơ đồ kiến trúc BeDuyAI](docs/hinh/h2_1_kien_truc.png)
 
 Ba vai, mỗi vai một việc:
 
@@ -60,7 +60,7 @@ Chi tiết giao thức cho người viết agent: [docs/GIAO-TIEP-AGENT.md](docs
 | Phân quyền | Kiểm chủ sở hữu ngay trong câu truy vấn (chống IDOR): máy của nhà khác trả `404` |
 | Ghép đôi | Mã 8 ký tự, 10 phút, dùng một lần, lưu dạng băm; tiêu thụ mã trong một giao dịch |
 | Token thiết bị | Access 15 phút, refresh 30 ngày xoay vòng; gỡ máy là thu hồi token và cắt WebSocket |
-| Chính sách | Giờ ngày thường/cuối tuần, lịch 7×48, chặn tên miền, ứng dụng (tên + SHA-256), 6 nhóm nội dung, SafeSearch; có phiên bản và chữ ký HMAC |
+| Chính sách | Giờ ngày thường/cuối tuần, lịch 7×48, chặn tên miền, ứng dụng (tên + SHA-256), ngân sách giờ theo nhóm ứng dụng, 6 nhóm phân loại, SafeSearch; có phiên bản và chữ ký HMAC |
 | Lệnh khẩn | WebSocket `/ws/agent`: `lock_now`, `add_time`, `wipe_data`, có chữ ký; máy mất mạng thì lệnh nằm chờ, nối lại gửi bù |
 | Sự kiện | Đúng 7 trường theo đề; gửi theo lô tối đa 100, chống trùng bằng `event_id` |
 | Báo cáo | Theo ngày/tuần (giờ Việt Nam), top 10 ứng dụng và tên miền, số lần chặn, yêu cầu của trẻ; xuất CSV có chặn chèn công thức |
@@ -75,8 +75,8 @@ Cần Python 3.11 và Git.
 **1. Lấy mã nguồn**
 
 ```bash
-git clone https://github.com/Kakakatero/beduyai.git
-cd beduyai
+git clone https://github.com/Kakakatero/BeDuyAI.git
+cd BeDuyAI
 ```
 
 **2. Môi trường ảo và thư viện**
@@ -101,7 +101,7 @@ Lệnh này tạo file `.env` với hai khóa: `BEDUYAI_POLICY_KEY` (ký luật 
 pytest -q
 ```
 
-Phải ra `101 passed` (96 kiểm thử máy chủ, 5 kịch bản tích hợp chạy máy chủ thật). Kiểm thử dùng cơ sở dữ liệu tạm và khóa thử riêng, không đụng `beduyai.db` hay `.env`.
+Phải ra `107 passed, 1 skipped` (102 kiểm thử máy chủ, 5 kịch bản tích hợp chạy máy chủ thật; tệp bị bỏ qua cần Windows và thư viện của agent). Kiểm thử dùng cơ sở dữ liệu tạm và khóa thử riêng, không đụng `beduyai.db` hay `.env`.
 
 **5. Tạo tài khoản demo**
 
@@ -193,6 +193,7 @@ curl -b cookies.txt "http://127.0.0.1:8000/reports/summary?days=7"
 | POST | `/pairing-codes` | Tạo mã ghép đôi |
 | GET | `/devices` | Thiết bị, trạng thái trực tuyến, phiên bản luật đang áp |
 | PUT | `/devices/{device_id}/child` | Gắn máy với một bé, hoặc để dùng chung |
+| POST | `/agent/uninstall` | Gỡ cài đặt trên máy của con: kiểm mật khẩu phụ huynh, thu hồi token (Bearer) |
 | DELETE | `/devices/{device_id}` | Gỡ thiết bị: xóa sự kiện, thu hồi token, cắt WebSocket |
 | POST | `/devices/{device_id}/commands` | Lệnh khẩn `lock_now` hoặc `add_time` (1–240 phút) |
 | GET | `/events` | Sự kiện gần đây |
@@ -231,7 +232,7 @@ beduyai/
 ├── agent/          # chạy trên máy Windows của trẻ (có README riêng)
 ├── server/         # máy chủ FastAPI: main.py, seed_demo.py, tao_khoa.py, tao_admin.py
 ├── dashboard/      # giao diện web của cha mẹ và của con
-├── tests/          # test_server.py (96) và test_tich_hop.py (5 kịch bản)
+├── tests/          # test_server.py (102), test_tich_hop.py (5 kịch bản), test_agent_voi_server.py (4, chỉ Windows)
 ├── scripts/        # giả lập agent, đo độ trễ, ký lại chứng chỉ
 ├── docs/           # báo cáo, giao thức, quyền riêng tư, số đo
 ├── demo/           # video demo

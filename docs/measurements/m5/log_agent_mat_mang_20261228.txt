@@ -1,0 +1,59 @@
+2026-12-28 11:39:12,867 dns_proxy INFO CHẶN facebook.com (luật facebook.com, nhóm social)
+2026-12-28 11:39:27,197 agent.offline INFO Đã gửi 1 sự kiện lên server
+2026-12-28 11:40:27,508 agent.offline INFO Đã gửi 1 sự kiện lên server
+2026-12-28 11:41:18,758 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:18,769 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:18,769 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:18,773 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:27,870 agent.offline INFO Đã gửi 1 sự kiện lên server
+2026-12-28 11:41:50,732 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,738 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,740 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,749 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,752 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,755 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,759 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,760 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,767 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,769 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:50,771 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:51,846 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:51,854 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:51,859 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:51,867 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:51,870 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:51,874 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,889 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,892 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,894 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,901 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,905 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,907 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,912 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:41:56,913 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:42:28,295 agent.offline INFO Đã gửi 2 sự kiện lên server
+2026-12-28 11:45:29,065 agent.offline INFO Đã gửi 5 sự kiện lên server
+2026-12-28 11:46:29,479 agent.offline INFO Đã gửi 1 sự kiện lên server
+2026-12-28 11:47:12,622 agent.ws WARNING WebSocket không kết nối được / bị đứt: Connection to remote host was lost. -> sẽ thử lại
+2026-12-28 11:47:29,499 agent.offline WARNING Không kết nối được server (<urlopen error [WinError 10051] A socket operation was attempted to an unreachable network>) -> dùng policy đã lưu, sự kiện xếp hàng trong SQLite
+2026-12-28 11:47:34,894 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:47:34,907 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:47:34,907 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:47:34,907 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:51:39,756 agent.offline INFO Đã kết nối server https://172.20.10.3:8443 (sau 250 giây mất kết nối)
+2026-12-28 11:51:39,973 agent.offline INFO Đã đổi access token mới
+2026-12-28 11:51:40,212 agent.offline INFO Đã gửi 14 sự kiện lên server
+2026-12-28 11:52:12,691 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:52:12,699 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:52:12,699 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:52:12,701 dns_proxy INFO CHẶN instagram.com (luật instagram.com, nhóm social)
+2026-12-28 11:52:40,227 agent.offline WARNING Không kết nối được server (<urlopen error [WinError 10051] A socket operation was attempted to an unreachable network>) -> dùng policy đã lưu, sự kiện xếp hàng trong SQLite
+2026-12-28 11:54:38,107 agent.ws INFO Đã mở WebSocket tới wss://172.20.10.3:8443/ws/agent?device_id=win-01
+2026-12-28 11:54:40,460 agent.offline INFO Đã kết nối server https://172.20.10.3:8443 (sau 120 giây mất kết nối)
+2026-12-28 11:54:40,599 agent.offline INFO Đã gửi 3 sự kiện lên server
+2026-12-28 11:54:58,635 agent.ws WARNING WebSocket không kết nối được / bị đứt: Connection to remote host was lost. -> sẽ thử lại
+2026-12-28 11:55:50,617 agent.offline WARNING Không kết nối được server (<urlopen error timed out>) -> dùng policy đã lưu, sự kiện xếp hàng trong SQLite
+2026-12-28 11:56:44,653 agent.ws INFO Đã mở WebSocket tới wss://172.20.10.3:8443/ws/agent?device_id=win-01
+2026-12-28 11:56:50,734 agent.offline INFO Đã kết nối server https://172.20.10.3:8443 (sau 60 giây mất kết nối)
+2026-12-28 11:56:50,907 agent.offline INFO Đã gửi 1 sự kiện lên server
+2026-12-28 11:57:51,358 agent.offline INFO Đã gửi 7 sự kiện lên server

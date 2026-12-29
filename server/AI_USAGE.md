@@ -26,8 +26,8 @@
 
 ## 4. Kiểm chứng phần AI viết
 
-- 101 test tự động (`python -m pytest tests`) đều qua trên máy Mac của Trình ngày 23/12.
-- Cài agent từ đầu trên một máy Windows 11 chưa cài gì (26/12); 61 test của agent đều qua ở lần chạy đó.
+- 102 test tự động (`python -m pytest tests`) đều qua trên máy Mac của Trình, lần chạy gần nhất là tối 28/12.
+- Cài agent từ đầu trên một máy Windows 10 Pro chưa có Python, Git và BeDuyAI (26/12); 61 test của agent đều qua. Tối 28/12 chạy lại trên bản mới: 119 test đều qua.
 - Chạy thật hai máy qua https trong mạng LAN (26/12): ghép đôi được, khóa máy từ web được, chặn và bỏ chặn tên miền được.
 - Cũng trong lần thử đó, khóa HMAC trên máy Windows bị dán sai: agent từ chối lệnh và web báo "chữ ký HMAC sai". Dán lại đúng khóa thì lệnh chạy. Điều này cho thấy bước kiểm chữ ký hoạt động thật.
 
@@ -38,9 +38,19 @@
 - Giao diện AI làm ra có chỗ chưa dùng được: thanh menu phải cuộn, trang nhật ký lệch dòng, màu chói, lộ từ kỹ thuật với phụ huynh. Trình xem trên màn hình thật, chỉ ra và yêu cầu sửa trước khi commit `fb668c1`.
 - Nhật ký thiếu địa chỉ IP ở các mục tạo mã ghép, thêm máy, ghép máy, gửi lệnh và kết quả lệnh, dù đề bắt buộc. Trí ghi nhận khi cập nhật bảng STRIDE ngày 28/12. Đã sửa và thêm test `test_every_audit_entry_has_ip`; test này đỏ với code cũ.
 
-## 6. Phần chưa kiểm chứng
+## 5b. Phần AI viết ngày 29/12
 
-- Độ trễ lệnh khẩn và quy tắc qua Wi-Fi giữa hai máy (M4) chưa đo đủ 30 mẫu.
-- Mất mạng, máy chủ dừng và agent dừng (M5) chưa thử lại trên hai máy thật.
-- Chưa thử xóa dữ liệu ở cả hai bên trên máy thật.
-- Các mục trên được cập nhật sau buổi demo 28/12.
+Claude viết ngân sách giờ theo nhóm ứng dụng, lệnh gỡ cài đặt bằng mật khẩu phụ huynh, bảng xếp 6 nhóm phân loại theo đề và test đi kèm (`agent/group_budget.py`, `agent/go_cai_dat.py`, `server/phan_loai.py`, các phần liên quan trong `main.py`, `agent_service.py`, `app_monitor.py`, `tray_ui.py`, `dashboard/app.js`). Test tự động đạt trên máy Linux với thư viện Windows giả lập; chạy trên Windows thật ghi ở mục 6.
+
+## 6. Đo trên hai máy ngày 28/12 và phần chưa kiểm chứng
+
+AI hướng dẫn từng bước, Trình thao tác trên hai máy và gửi lại ảnh, nhật ký để đối chiếu. Kết quả nằm ở `docs/measurements/M4_M5_hai_may.md`:
+
+- Lệnh khẩn qua Wi-Fi và HTTPS: 30/30 mẫu, p95 là 286 ms.
+- Mất mạng, máy chủ dừng, agent bị tắt: agent vẫn giữ quy tắc và tự nối lại; service tự bật lại sau 5,7 giây.
+
+Chưa kiểm chứng:
+
+- Độ trễ của quy tắc mới qua Wi-Fi.
+- Xóa dữ liệu ở cả hai bên trên máy thật.
+- Chạy bằng một tài khoản Windows thường dành riêng cho trẻ.

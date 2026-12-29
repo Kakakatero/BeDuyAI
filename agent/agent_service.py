@@ -54,6 +54,7 @@ import win32ts  # noqa: E402
 
 from app_monitor import AppMonitor  # noqa: E402
 from dns_proxy import DnsProxy, build_rules, second_level  # noqa: E402
+from group_budget import LABELS, GroupBudget  # noqa: E402
 from local_cache import LocalCache  # noqa: E402
 from offline_handler import SERVER_ERRORS, NotPairedError, OfflineHandler  # noqa: E402
 from quota_manager import QuotaManager, ServerClock, in_schedule  # noqa: E402
@@ -208,6 +209,7 @@ class Agent:
         # Có policy đã lưu thì dùng (kể cả khi mất mạng), chưa có thì dùng mặc định 6-11 tuổi
         self.policy = self.cache.get("policy") or self.config["default_policy"]
         self.quota = QuotaManager(self.cache)
+        self.budget = GroupBudget(self.cache)  # bộ đếm riêng của từng nhóm ứng dụng
         self.clock = ServerClock()
         self._clock_off = False  # đồng hồ Windows đang lệch quá ngưỡng (đã báo rồi thì không báo lại mỗi phút)
         self.dns = DnsProxy(self.config["dns_upstream"], self.config["dns_port"], self.on_domain_blocked)
@@ -231,6 +233,7 @@ class Agent:
         self._last_notice_by_rule = {}
         self.ui_seen = None   # lần cuối Tray UI hỏi trạng thái (monotonic)
         self.ui_idle = 0.0    # số giây trẻ không chạm chuột/phím (Tray UI báo)
+        self.ui_pid = 0       # tiến trình của cửa sổ đang ở trước mặt trẻ (Tray UI báo)
         # Service chạy ở phiên 0; chạy console (thử nghiệm) thì ở phiên của người dùng -> không tự khóa máy
         self.as_service = win32ts.ProcessIdToSessionId(os.getpid()) == 0
         self._os_locked_at = self._tray_started_at = float("-inf")
@@ -254,6 +257,7 @@ class Agent:
             "online": self.link.online,
             "notice": self.notice,
             "last_blocked": self.last_blocked,
+            "groups": self.budget.status(self.policy),
         }
 
     # ---------- DNS proxy gọi khi chặn 1 miền ----------
@@ -302,6 +306,7 @@ class Agent:
             self._scan_apps()
 
     def _scan_apps(self):
+        self.apps.over = self.budget.over
         closed, started, stopped = self.apps.scan(self.policy)
         if self.tray_visible():  # không thấy biểu tượng thì không ghi app trẻ dùng (vẫn chặn app bên dưới)
             for name in started:
@@ -310,6 +315,8 @@ class Agent:
                 self.add_event("app_stop", name, seconds)  # duration_sec = tổng số giây của lần chạy đó
         for app in closed:
             reason = "ứng dụng bố mẹ chưa cho phép dùng"
+            if app.get("out_of_budget"):
+                reason = f"hôm nay đã dùng hết giờ của nhóm {LABELS[app['out_of_budget']]}"
             if app["renamed"]:
                 reason += f" (file đã đổi tên thành {app['name']} nhưng vẫn nhận ra nhờ mã SHA-256)"
             log.info("Đóng ứng dụng %s (khớp theo %s)", app["name"], app["matched_by"])
@@ -344,6 +351,16 @@ class Agent:
         # Tray UI không chạy (có thể bị tắt) -> có người đăng nhập thì vẫn tính giờ
         return user_logged_on()
 
+    def active_groups(self):
+        """Nhóm ứng dụng trẻ đang dùng ngay lúc này, để cộng vào ngân sách của nhóm đó."""
+        if self.quota.state not in ("ok", "warning") or not self.child_is_active():
+            return set()
+        groups = self.apps.groups
+        if self.tray_visible():
+            return {groups[self.ui_pid]} if self.ui_pid in groups else set()
+        # Không có Tray UI thì không biết cửa sổ nào ở trước: tính mọi nhóm đang mở, để tắt Tray UI không thành cách né
+        return set(groups.values())
+
     def guard_tray(self):
         """M3 mục 8: Tray UI là bên khóa Windows (LockWorkStation 2 giây/lần khi agent báo "locked"),
         nên trẻ End task Tray UI là hết khóa.
@@ -374,6 +391,10 @@ class Agent:
             self.add_event(event_type, subject, duration)
             if event_type == "quota_warning":
                 self.notify(f"Còn khoảng {round(duration / 60)} phút dùng máy hôm nay.")
+        for group, left in self.budget.tick(self.policy, self.active_groups(), self.quota.day):
+            self.add_event("quota_warning", LABELS[group], left)
+            self.notify(f"Nhóm {LABELS[group]} còn khoảng {max(round(left / 60), 1)} phút hôm nay." if left
+                        else f"Đã hết giờ của nhóm {LABELS[group]} hôm nay. Con vẫn dùng máy cho việc khác được.")
         state = self.quota.state
         if state != old_state and state == "grace":
             self.notify("Đã hết giờ hôm nay. Máy sẽ khóa sau 60 giây, con lưu bài lại nhé!")
@@ -575,6 +596,7 @@ class Agent:
         finally:
             self.stop_event.set()
             self.quota.save()
+            self.budget.save()
             self.save_dns_queries()
             self._api.shutdown()
             self.dns.stop()
@@ -588,7 +610,8 @@ class Agent:
 class LocalApiHandler(BaseHTTPRequestHandler):
     """API nội bộ cho Tray UI, chạy tại http://127.0.0.1:<local_api_port>.
 
-    Request : GET /status?idle=12   (idle = số giây trẻ không chạm chuột/phím)
+    Request : GET /status?idle=12&pid=4321   (idle = số giây trẻ không chạm chuột/phím,
+              pid = tiến trình của cửa sổ đang ở trước, chỉ dùng để đếm giờ theo nhóm)
               Header X-Agent-Token: <nội dung file local_token>
     Response: 200 + JSON trạng thái (giờ còn lại, đang khóa?, miền vừa bị chặn...)
     Request : POST /unlock-request   (trẻ bấm "Xin thêm giờ")
@@ -608,7 +631,9 @@ class LocalApiHandler(BaseHTTPRequestHandler):
         if url.path != "/status":
             return self.send_error(404)
         try:
-            agent.ui_idle = float(parse_qs(url.query).get("idle", ["0"])[0])
+            query = parse_qs(url.query)
+            agent.ui_idle = float(query.get("idle", ["0"])[0])
+            agent.ui_pid = int(query.get("pid", ["0"])[0])
         except ValueError:
             return self.send_error(400)
         agent.ui_seen = time.monotonic()
