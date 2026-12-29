@@ -7,7 +7,7 @@ Chạy: cd agent && python -m pytest test_tray_popup.py -v
 
 import types
 
-from tray_ui import TrayApp
+from tray_ui import TrayApp, render_popup
 
 
 def status(used):
@@ -43,3 +43,10 @@ def test_closed_popup_is_not_reloaded():
     app.on_closing()
     app.update(status(65))
     assert len(app.pages) == 1
+
+
+def test_note_explains_dropped_seconds():
+    page = render_popup(status(7200 - 650))  # còn 10 phút 50 giây
+    assert "10 là còn từ 10 đến gần 11 phút" in page
+    assert "Đã bỏ phần giây" not in render_popup(status(7200 - 40))  # dưới 1 phút đã hiện bằng giây
+    assert "Đã bỏ phần giây" not in render_popup(None)

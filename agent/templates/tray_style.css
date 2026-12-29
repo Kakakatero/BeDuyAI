@@ -68,6 +68,8 @@ main { flex: 1; display: grid; align-content: space-evenly; gap: 10px; }
 
 .number { font: 600 50px/1 var(--display); margin-top: 6px; }
 .unit { font-weight: 600; color: var(--ink-soft); }
+.note { font-size: 13px; color: var(--ink-soft); }
+.note:empty { display: none; }
 .reason { text-align: center; color: var(--ink-soft); text-wrap: balance; }
 
 .tile {

@@ -148,6 +148,12 @@ def remaining_text(status):
     return str(seconds // 60), "phút còn lại hôm nay"
 
 
+def rounding_note(status):
+    """Ghi chú dưới số phút: số đã bỏ phần giây, để không ai tưởng lần nhắc 10 phút bị trễ."""
+    minutes = int((status or {}).get("remaining_sec", 0)) // 60
+    return f"Đã bỏ phần giây: {minutes} là còn từ {minutes} đến gần {minutes + 1} phút." if minutes else ""
+
+
 def sun_svg(status):
     """Ông mặt trời giống trên web: 12 tia tắt dần theo giờ đã dùng, hết giờ hoặc bị khóa thì ngủ."""
     s = status or {}
@@ -192,6 +198,7 @@ def render_popup(status):
         "state_text": STATE_TEXT[s.get("state")],
         "big": big,
         "unit": unit,
+        "note": rounding_note(status),
         "used_percent": min(100, round(100 * s.get("used_sec", 0) / (s.get("limit_sec") or 1))),
         "used": int(s["used_sec"]) // 60 if status else "--",
         "limit": f"{int(s['limit_sec']) // 60} phút" if status else "--",
