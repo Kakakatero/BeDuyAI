@@ -73,17 +73,24 @@ def foreground_pid():
     return pid.value
 
 
+def session_id():
+    """Phiên đăng nhập Windows mà Tray UI này đang chạy."""
+    session = ctypes.c_ulong(0)
+    ctypes.windll.kernel32.ProcessIdToSessionId(os.getpid(), ctypes.byref(session))
+    return session.value
+
+
 def fetch_status():
     """Hỏi trạng thái từ Agent Service.
 
-    Request : GET /status?idle=12&pid=4321, header X-Agent-Token: <token đọc từ file local_token>
+    Request : GET /status?idle=12&pid=4321&session=2, header X-Agent-Token: <token đọc từ file local_token>
     Response: JSON {"state", "remaining_sec", "notice", "last_blocked", ...}
     Gói tin: HTTP (tầng 7) -> TCP cổng 47800 (tầng 4) -> IP 127.0.0.1 (tầng 3) -> loopback.
     Trả về None nếu service không chạy.
     """
     try:
         token = (DATA_DIR / "local_token").read_text("utf-8").strip()
-        request = urllib.request.Request(f"{STATUS_URL}?idle={int(idle_seconds())}&pid={foreground_pid()}",
+        request = urllib.request.Request(f"{STATUS_URL}?idle={int(idle_seconds())}&pid={foreground_pid()}&session={SESSION}",
                                          headers={"X-Agent-Token": token})
         with OPENER.open(request, timeout=3) as response:
             return json.load(response)
@@ -221,11 +228,15 @@ def make_icon(state):
     return image.resize((64, 64), Image.LANCZOS)
 
 
+SESSION = session_id()  # không đổi trong suốt thời gian Tray UI chạy
+
+
 class TrayApp:
     def __init__(self):
         self.status = None
         self.last_notice_id = None
         self.color = None
+        self.popup_page = None  # nội dung popup đang mở, None nếu popup đang ẩn
         self.window = webview.create_window("BeDuyAI", html=render_popup(None), width=380, height=660,
                                             resizable=False, hidden=True)
         self.window.events.closing += self.on_closing
@@ -235,12 +246,23 @@ class TrayApp:
 
     def on_closing(self):
         # Bấm X chỉ ẩn popup; Tray UI vẫn chạy để biểu tượng công khai luôn hiện
+        self.popup_page = None
         threading.Thread(target=self.window.hide, daemon=True).start()
         return False
 
     def show_popup(self):
-        self.window.load_html(render_popup(self.status))
+        self.popup_page = render_popup(self.status)
+        self.window.load_html(self.popup_page)
         self.window.show()
+
+    def refresh_popup(self):
+        """Popup đang mở thì cập nhật số. Chỉ nạp lại khi nội dung đổi (khoảng 1 phút/lần), để không nháy."""
+        if self.popup_page is None:
+            return
+        page = render_popup(self.status)
+        if page != self.popup_page:
+            self.popup_page = page
+            self.window.load_html(page)
 
     def ask_for_time(self):
         self.icon.notify(send_time_request(), "BeDuyAI")
@@ -256,6 +278,7 @@ class TrayApp:
 
     def update(self, status):
         self.status = status
+        self.refresh_popup()
         state = status["state"] if status else None
         if COLORS[state] != self.color:
             self.color = COLORS[state]

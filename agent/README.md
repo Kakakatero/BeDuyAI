@@ -19,6 +19,7 @@ tray_ui.py (quyền user của trẻ) ─ biểu tượng khay + popup HTML/CSS
 | `quota_manager.py` | Đếm giờ bằng `time.monotonic()`, ngày và lịch 7×48 theo giờ server (`ServerClock`), nhắc 10/5/1 phút, ân hạn 60 giây | không |
 | `group_budget.py` | Ngân sách giờ theo nhóm ứng dụng (học tập, trò chơi, giải trí), mỗi nhóm một bộ đếm riêng | không |
 | `go_cai_dat.py` | Gỡ cài đặt bằng mật khẩu phụ huynh (mục 5) | HTTP(S) |
+| `thu_tai_khoan_tre.ps1` | Thử các cách phá agent bằng tài khoản thường của trẻ | không |
 | `local_cache.py` | SQLite: policy đã lưu, hàng đợi event (event_id không trùng), log DNS; tự xóa sau 90 ngày | không |
 | `offline_handler.py` | Gọi server, biết đang online/offline, gửi bù event theo lô 100 (chống trùng bằng `event_id`) | HTTP(S)/TCP |
 | `websocket_client.py` | Nhận lệnh khẩn (khóa ngay, cộng giờ), trả lời processing/applied/failed, tự kết nối lại | WebSocket/TCP |
@@ -133,6 +134,7 @@ python -m pytest -v
 - `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
 - `test_bypass.py` (16 test): tên miền DoH, proxy, VPN luôn bị chặn dù bố mẹ không bật nhóm nào; không chặn nhầm `www.google.com`, `classroom.google.com`, `cloudflare.com`; bố mẹ mở riêng 1 miền được; danh sách này không phải nhóm thứ 7.
 - `test_group_budget.py` (10 test): hai bộ đếm chạy độc lập, nhắc 5/1 phút, hết 45 phút thì chỉ đóng trò chơi, khởi động lại hay lùi ngày không được thêm giờ, đổi tên file vẫn đúng nhóm.
+- `test_tray_popup.py` (2 test): popup đang mở thì số tự cập nhật, đang ẩn thì không nạp gì.
 - `test_go_cai_dat.py` (4 test): sai mật khẩu thì không đổi gì, trả DNS trước khi dừng service, bước nào lỗi thì chạy lại được.
 - `test_heartbeat_usage.py` (2 test): heartbeat có số giây đã dùng và ngày sử dụng khi có bộ đếm; bỏ các trường này khi chưa có số liệu.
 - `test_dns_ttl.py` (3 test): giới hạn TTL và xóa cache DNS khi nhận luật mới.

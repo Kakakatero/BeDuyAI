@@ -80,3 +80,15 @@ def test_nobody_logged_on_does_nothing(agent, monkeypatch):
     lock(agent)
     agent.guard_tray()
     assert agent.launched == []
+
+
+def test_tray_of_switched_out_account_is_ignored(agent, monkeypatch):
+    """Chuyển sang tài khoản trẻ mà không đăng xuất bố mẹ: Tray UI cũ vẫn hỏi, nhưng tài khoản trẻ phải có biểu tượng."""
+    monkeypatch.setattr(agent_service.win32ts, "WTSGetActiveConsoleSessionId", lambda: 2)
+    agent.tick()
+    agent.on_tray_poll(idle=900, session=1)  # tài khoản bố mẹ, đang ở ngầm
+    assert not agent.tray_visible()
+    agent.guard_tray()
+    assert agent.launched == [TRAY_COMMAND]
+    agent.on_tray_poll(idle=3, session=2)    # tài khoản trẻ, đang dùng
+    assert agent.tray_visible() and agent.ui_idle == 3

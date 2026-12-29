@@ -329,6 +329,16 @@ class Agent:
         """Tray UI (biểu tượng công khai) có đang chạy không: nó hỏi trạng thái 2 giây/lần."""
         return self.ui_seen is not None and time.monotonic() - self.ui_seen < UI_TIMEOUT
 
+    def on_tray_poll(self, idle, pid=0, session=None):
+        """Tray UI vừa hỏi trạng thái, kèm số giây rảnh tay và cửa sổ đang ở trước.
+
+        session: phiên đăng nhập của Tray UI đó. Chuyển tài khoản mà không đăng xuất thì Tray UI của tài khoản cũ
+        vẫn chạy ngầm. Tin nó thì tài khoản đang dùng không được mở biểu tượng, và giờ rảnh tay bị tính sai.
+        """
+        if session is not None and session != win32ts.WTSGetActiveConsoleSessionId():
+            return
+        self.ui_idle, self.ui_pid, self.ui_seen = idle, pid, time.monotonic()
+
     def log_dns(self, queries):
         """Ghi truy vấn DNS vừa qua proxy vào dns_log + sự kiện domain_query.
 
@@ -610,8 +620,9 @@ class Agent:
 class LocalApiHandler(BaseHTTPRequestHandler):
     """API nội bộ cho Tray UI, chạy tại http://127.0.0.1:<local_api_port>.
 
-    Request : GET /status?idle=12&pid=4321   (idle = số giây trẻ không chạm chuột/phím,
-              pid = tiến trình của cửa sổ đang ở trước, chỉ dùng để đếm giờ theo nhóm)
+    Request : GET /status?idle=12&pid=4321&session=2   (idle = số giây trẻ không chạm chuột/phím,
+              pid = tiến trình của cửa sổ đang ở trước, chỉ dùng để đếm giờ theo nhóm,
+              session = phiên đăng nhập của Tray UI)
               Header X-Agent-Token: <nội dung file local_token>
     Response: 200 + JSON trạng thái (giờ còn lại, đang khóa?, miền vừa bị chặn...)
     Request : POST /unlock-request   (trẻ bấm "Xin thêm giờ")
@@ -632,11 +643,11 @@ class LocalApiHandler(BaseHTTPRequestHandler):
             return self.send_error(404)
         try:
             query = parse_qs(url.query)
-            agent.ui_idle = float(query.get("idle", ["0"])[0])
-            agent.ui_pid = int(query.get("pid", ["0"])[0])
+            idle, pid = float(query.get("idle", ["0"])[0]), int(query.get("pid", ["0"])[0])
+            session = int(query["session"][0]) if "session" in query else None
         except ValueError:
             return self.send_error(400)
-        agent.ui_seen = time.monotonic()
+        agent.on_tray_poll(idle, pid, session)
         self.send_json(agent.status())
 
     def do_POST(self):
