@@ -47,8 +47,37 @@ Cài agent vào `C:\Program Files\BeDuyAI\agent` và chạy bằng Windows Servi
 
 Khai `ping.exe` kèm SHA-256, chép thành `game.exe` rồi chạy. Agent đóng sau 1,4, 1,0 và 1,1 giây.
 
-## 5. Chưa đo
+## 5. Ngày 29/12: đo tiếp trên cùng hai máy
 
-- Độ trễ áp quy tắc mới qua Wi-Fi. Script `scripts/do_do_tre_quy_tac.py` đã sẵn sàng.
-- Thời điểm màn hình Windows khóa thật.
-- Các phép trên bằng một tài khoản Windows thường dành riêng cho trẻ.
+Mã nguồn: nhánh `tich-hop`, bản `d3fd2d3`. Lệch đồng hồ đo bằng `sntp` và `w32tm`: Mac +0,029 giây, Windows -0,572 giây (Windows chạy nhanh hơn).
+
+**Quy tắc mới qua Wi-Fi.** 30/30 mẫu, p50 33,01 giây, p95 50,30 giây, nhỏ nhất 2,89, lớn nhất 52,80. Số từng mẫu: `m4_quy_tac_wifi_20261229.csv`.
+
+**Màn hình khóa thật.** Mốc cuối là lúc tiến trình `LogonUI` xuất hiện, đọc theo đồng hồ Windows. Mỗi phép một lần.
+
+| Phép thử | Mốc đầu | Màn hình khóa (giờ Windows) | Sau khi trừ lệch đồng hồ |
+|---|---|---|---|
+| Khóa ngay từ web | 08:41:25.590 (máy chủ) | 08:41:28.924 | khoảng 2,7 giây |
+| Hết ô lịch | 10:00:00 | 10:00:04.012 | khoảng 3,4 giây |
+
+**Hết hạn mức ngày.** Agent ghi: 10:08:19 nhắc còn 599 giây, 10:13:20 còn 299 giây, 10:17:20 còn 59 giây, 10:19:20 khóa. Từ lúc hết giờ tới lúc khóa khoảng 61 giây.
+
+**Giờ theo nhóm ứng dụng.** Đặt Trò chơi 3 phút, Học tập không giới hạn. Agent nhắc lúc còn 178 và 59 giây, đóng trò chơi khi đếm tới 181 giây; mở lại thì bị đóng sau 0,9 giây. Word vẫn chạy, có bộ đếm riêng.
+
+**Tài khoản trẻ `be-an` (Standard User).** `agent/thu_tai_khoan_tre.ps1` thử mười cách phá: dừng service, xóa service, tắt tiến trình, sửa file chương trình, sửa danh sách chặn, tạo file mới, đọc token, sửa `hosts`, đổi DNS, đổi giờ. Cả mười bị từ chối. `instagram.com` vẫn bị chặn. Tắt Tray UI thì service mở lại sau 16 giây.
+
+**SafeSearch và DoH.** `nslookup` trả `forcesafesearch.google.com` cho Google, `strict.bing.com` cho Bing. Trong Chrome, trang `google.com/safesearch` báo bộ lọc đang bật và bị khóa. Bật DNS bảo mật của Cloudflare trong Chrome thì agent chặn `chrome.cloudflare-dns.com` và Instagram không mở được.
+
+**Xóa dữ liệu từ web.**
+
+| | Máy chủ | Máy trẻ: sự kiện | Máy trẻ: dòng DNS |
+|---|---:|---:|---:|
+| Trước khi xóa | 762 | 762 | 5579 |
+| Sau khi xóa | 0 | 11 | 0 |
+
+11 sự kiện còn lại cùng ghi lúc 10:27:45, không còn dòng cũ nào.
+
+## 6. Chưa đo
+
+- Gỡ cài đặt bằng mật khẩu phụ huynh trên máy thật (mới qua kiểm thử tự động).
+- Safe Mode, USB boot, DoT và VPN thật.

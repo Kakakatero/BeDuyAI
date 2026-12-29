@@ -55,26 +55,34 @@ Nhóm chỉ đo DNS proxy, số liệu nằm ở M4. Các phương án còn lạ
 
 ## M3. Phân tích đường vòng (Bypass Techniques)
 
-Nhóm dùng bằng chứng ngày 05/12 và số đo đổi giờ, mô phỏng Tray UI ngày 28/12. Đợt 05/12 chạy agent console, DNS ở cổng thử và AppMonitor trong tài khoản hiện tại không nâng quyền. Ngày 28/12 nhóm cài thêm bản service trên một máy Windows 10 và kiểm quyền thư mục, nhưng chưa thử bằng tài khoản trẻ riêng. Các mục chưa thử được ghi rõ, không tính là vượt được hoặc đã ngăn được.
+Nhóm dùng bằng chứng ngày 05/12 và số đo đổi giờ, mô phỏng Tray UI ngày 28/12. Đợt 05/12 chạy agent console, DNS ở cổng thử và AppMonitor trong tài khoản hiện tại không nâng quyền. Ngày 28/12 nhóm cài thêm bản service trên một máy Windows 10. Ngày 29/12 nhóm tạo trên máy đó tài khoản thường `be-an` cho trẻ rồi chạy `agent/thu_tai_khoan_tre.ps1` để thử mười cách phá; Windows từ chối cả mười (Hình M3.1). Các mục chưa thử được ghi rõ, không tính là vượt được hoặc đã ngăn được.
 
 | # | Kỹ thuật vượt rào | Cách thử | Kết quả thực tế và giới hạn | Biện pháp hiện có hoặc việc còn cần làm |
 |---|---|---|---|---|
-| 1 | Đổi DNS thủ công | Kiểm tra quyền ghi registry TCP/IP của card Wi-Fi | Bị từ chối với `Requested registry access is not allowed`; không đổi DNS thật. Chưa thử Settings bằng tài khoản trẻ | Dùng tài khoản thường; chưa có bộ lọc chặn DNS đi thẳng ra ngoài |
-| 2 | DoH | So DNS proxy với API DoH Cloudflare | Proxy trả NXDOMAIN cho Facebook, DoH trả `Status=0` và bản ghi A; agent không thấy truy vấn miền này. Chưa thử trên trình duyệt sau cấu hình chống DoH | Đã có danh sách chặn điểm cuối DoH và hướng dẫn chính sách trình duyệt; cần thử lại |
+| 1 | Đổi DNS thủ công | Ngày 05/12 kiểm quyền ghi registry TCP/IP. Ngày 29/12 chạy `netsh` đổi DNS bằng tài khoản trẻ | Cả hai lần đều bị từ chối; `netsh` báo `The requested operation requires elevation` | Cho trẻ dùng tài khoản thường; chưa có bộ lọc chặn DNS đi thẳng ra ngoài |
+| 2 | DoH | Ngày 05/12 gọi API DoH Cloudflare. Ngày 29/12 bật DNS bảo mật của Cloudflare trong Chrome rồi mở Instagram | Ngày 05/12 đi vòng được: agent không thấy truy vấn. Ngày 29/12, sau khi thêm danh sách chặn: agent chặn `chrome.cloudflare-dns.com`, Instagram không mở được (Hình M3.2) | Chặn 46 miền DoH, proxy, VPN theo tên. Máy chủ DoH gọi thẳng bằng IP hoặc nằm ngoài danh sách vẫn đi vòng được |
 | 3 | Truy cập bằng IP | HTTP/HTTPS trực tiếp tới IP Facebook | HTTP trả 301; HTTPS bị từ chối vì chứng chỉ không khớp IP. Chưa xác nhận mở được trang | DNS proxy không xử lý kết nối bỏ qua DNS; chưa có lọc IP |
 | 4 | Proxy/VPN | HTTP CONNECT qua proxy thử nghiệm ở loopback | Nhận HTTP 200, 367565 byte qua TLS hợp lệ; agent không thấy DNS Facebook. Chưa thử VPN hay tiện ích thật | Danh sách chặn một số miền proxy/VPN; proxy tự phân giải miền vẫn là giới hạn |
 | 5 | Safe Mode | Cần khởi động vào Safe Mode with Networking | Chưa thử khởi động vào Safe Mode | Có hướng dẫn SafeBoot trong README, chưa xác nhận sau khi khởi động lại |
 | 6 | USB boot | Cần khởi động hệ điều hành khác từ USB | Chưa thử | Cần cấu hình BIOS/UEFI bởi người quản trị; ngoài phần agent |
-| 7 | Tài khoản Windows khác | Cần đăng nhập tài khoản trẻ và kiểm tra service dùng chung | Chưa thử; các phép console chỉ phản ánh tài khoản hiện tại | Service chạy cho cả máy nên dự kiến DNS vẫn bị chặn; cần tạo tài khoản trẻ để thử |
-| 8 | Tắt Tray UI/agent | Tắt Tray thật, yêu cầu khóa agent console | Agent báo `locked` nhưng desktop vẫn là `Default`, DNS vẫn trả NXDOMAIN. Ngày 28/12, Administrator tắt ngang service: Windows bật lại sau 5,7 giây. Chưa thử tắt bằng tài khoản trẻ | Service tự bật lại và tự mở lại Tray UI; tài khoản thường không có quyền dừng service SYSTEM theo mặc định |
+| 7 | Tài khoản Windows khác | Ngày 29/12 đăng nhập tài khoản thường `be-an` | Service vẫn chạy, `instagram.com` vẫn bị chặn, biểu tượng khay hiện trong tài khoản này | Một service dùng chung cho cả máy |
+| 8 | Tắt Tray UI/agent | Ngày 28/12 Administrator tắt ngang service. Ngày 29/12 tài khoản trẻ thử dừng, xóa service, tắt tiến trình và tắt Tray UI | Windows bật lại service sau 5,7 giây. Tài khoản trẻ không dừng, xóa hay tắt được service; tắt được Tray UI nhưng service mở lại sau 16 giây | Service Recovery và tự mở lại Tray UI. Mỗi phép thử một lần |
 | 9 | Đổi tên `.exe` | Chép PING.EXE thành `hoc_bai_m3.exe`, giữ SHA-256 trong luật | AppMonitor đóng tiến trình thật với `matched_by=sha256`, `renamed=true`; lần quét đầu 6,37 giây. Ngày 28/12 thử `game.exe` trên Windows 10: đóng sau 1,0 đến 1,4 giây | Đã nhận bằng SHA-256; sửa cả nội dung tệp thì không nhận ra |
-| 10 | Sửa `hosts` | Thêm tên `.test`, so kết quả Windows và proxy rồi hoàn nguyên | Proxy trả NXDOMAIN, Windows đọc `127.0.0.1` từ hosts. Users có FullControl trên máy thử; đã trả nội dung về như cũ | Cần kiểm tra và sửa ACL khi triển khai; quyền này không đại diện mọi máy Windows |
-| 11 | Đổi giờ Windows | M6 ngày 28/12, có máy chủ giả gửi giờ thật | Lùi 3 giờ: 20 → 72 giây; về hôm qua: 72 → 84; tiến sang ngày mai: 85 → 99. Hạn mức giữ 60 phút | Đã đối chiếu giờ máy chủ; khởi động khi chưa có mạng vẫn còn giới hạn |
-| 12 | Sửa file agent | Mở `blocked_domains.json` bằng `r+b` trong phiên không nâng quyền | Mở ghi được ở thư mục thử trên D:; nội dung và hash không đổi. Ngày 28/12 cài vào Program Files: `icacls` cho thấy Users chỉ có quyền đọc (RX) | Cài vào Program Files; chưa thử ghi bằng tài khoản trẻ |
+| 10 | Sửa `hosts` | Ngày 05/12 thêm tên `.test` rồi hoàn nguyên. Ngày 29/12 mở tệp để ghi bằng tài khoản trẻ | Ngày 05/12 sửa được, vì máy thử đó cho Users toàn quyền với tệp này. Ngày 29/12, trên Windows 10 giữ quyền mặc định: bị từ chối | Kiểm quyền tệp `hosts` khi cài lên máy mới |
+| 11 | Đổi giờ Windows | M6 ngày 28/12, có máy chủ giả gửi giờ thật | Lùi 3 giờ: 20 → 72 giây; về hôm qua: 72 → 84; tiến sang ngày mai: 85 → 99. Hạn mức giữ 60 phút | Đã đối chiếu giờ máy chủ. Ngày 29/12 tài khoản trẻ không đổi được giờ Windows. Khởi động khi chưa có mạng vẫn còn giới hạn |
+| 12 | Sửa file agent | Ngày 05/12 mở `blocked_domains.json` để ghi ở thư mục thử trên ổ D:. Ngày 29/12 thử bằng tài khoản trẻ trên bản cài trong Program Files | Ngày 05/12 mở ghi được. Ngày 29/12 bị từ chối khi sửa `agent_service.py`, sửa `blocked_domains.json`, tạo tệp mới và đọc `agent_cache.db` | Cài vào `C:\Program Files` |
 | 13 | Giả Tray UI | Mô phỏng Tray gửi trạng thái rảnh tay ngày 28/12 | Tray thật đếm thêm 6 giây; Tray giả đếm thêm 0. Ở trạng thái `locked`, số lệnh khóa/mở Tray là 0 khi Tray giả báo, là 2 khi không ai báo | Chưa vá; cần giảm phụ thuộc vào dữ liệu do Tray UI gửi. Chưa thử service SYSTEM |
 | 14 | DoT | DNS qua TLS tới cổng TCP 853 | Chưa thử, chưa có số đo | DNS proxy không xử lý luồng DoT; chưa triển khai quy tắc tường lửa chặn cổng này |
 
-Nguồn và cách tái hiện: [M3 chi tiết](measurements/M3_vuot_chan.md), [kết quả mạng/AppMonitor](measurements/m3/20261205-164659/results.json), [kết quả quyền cục bộ và Tray thật](measurements/m3/20261205-164659/local-results.json), [M6](measurements/m6_clock_20261228-105544.txt), [mô phỏng Tray giả](measurements/m3/20261228-tray-gia/ket-qua.txt). Số thứ tự 1 đến 12 giữ theo bảng M3 chi tiết. Bằng chứng cũ phản ánh phiên bản lúc thử; các thay đổi chống DoH và Tray guard cần thử lại trên bản cài hiện tại.
+![Hình M3.1. Tài khoản thường của trẻ thử phá agent, ngày 29/12](hinh/m3_tai_khoan_tre.png)
+
+*Hình M3.1. Tài khoản thường của trẻ thử phá agent, ngày 29/12*
+
+![Hình M3.2. Chrome không mở được Instagram khi bật DNS bảo mật](hinh/m3_doh.png)
+
+*Hình M3.2. Chrome không mở được Instagram khi bật DNS bảo mật*
+
+Nguồn và cách tái hiện: [M3 chi tiết](measurements/M3_vuot_chan.md), [kết quả mạng/AppMonitor](measurements/m3/20261205-164659/results.json), [kết quả quyền cục bộ và Tray thật](measurements/m3/20261205-164659/local-results.json), [M6](measurements/m6_clock_20261228-105544.txt), [mô phỏng Tray giả](measurements/m3/20261228-tray-gia/ket-qua.txt). Số thứ tự 1 đến 12 giữ theo bảng M3 chi tiết. Bằng chứng ngày 05/12 phản ánh phiên bản lúc đó; kết quả ngày 29/12 là của bản cài hiện tại.
 
 ---
 
@@ -128,7 +136,29 @@ Với `lock_now`, mốc kết thúc là agent báo `state=locked`; với `add_ti
 
 Mẫu chậm nhất mất 2,3 giây, chưa rõ nguyên nhân, vẫn dưới mức 5 giây. Số này nhỏ hơn bảng trên vì mốc kết thúc khác: bảng trên chờ trạng thái máy đổi, mà agent mỗi giây mới cập nhật trạng thái một lần.
 
-Nguồn: [TXT M4/M5](measurements/m4m5_server_20261204-192907.txt), [CSV từng mẫu](measurements/m4m5_server_20261204-192907.csv), [CSV qua Wi-Fi](measurements/m4_lenh_khan_wifi_20261228.csv), [ghi chép đo hai máy](measurements/M4_M5_hai_may.md). Nhóm chưa đo độ trễ của quy tắc mới qua Wi-Fi và chưa đo thời điểm màn hình khóa thật.
+**Đo quy tắc mới qua Wi-Fi (29/12).** Script `scripts/do_do_tre_quy_tac.py` đổi hạn mức cuối tuần 30 lần, chờ ngẫu nhiên 5 đến 60 giây trước mỗi lần. Độ trễ tính từ lúc lưu quy tắc tới lúc agent báo đã áp phiên bản mới, theo đồng hồ máy chủ.
+
+| Thao tác | Thành công | p50 (giây) | p95 (giây) | Min (giây) | Max (giây) |
+|---|---:|---:|---:|---:|---:|
+| Đổi quy tắc qua Wi-Fi | 30/30 | 33.01 | 50.30 | 2.89 | 52.80 |
+
+Cả 30 mẫu dưới 60 giây. Độ trễ trải đều vì agent hỏi quy tắc theo nhịp 60 giây, nên phụ thuộc lúc bố mẹ bấm lưu rơi vào đâu trong nhịp.
+
+**Màn hình khóa thật (29/12).** Mốc cuối là lúc tiến trình `LogonUI` của màn hình khóa xuất hiện trên máy Windows. Độ lệch của hai đồng hồ so với máy chủ giờ NTP đã được trừ ra. Mỗi phép đo một lần.
+
+| Tình huống | Kết quả |
+|---|---|
+| Bố mẹ bấm khóa trên web | Khóa sau khoảng 2,7 giây |
+| Hết ô lịch lúc 10:00:00 | Khóa sau khoảng 3,4 giây |
+| Hết hạn mức ngày | Nhắc khi còn 599, 299 và 59 giây; khóa khoảng 61 giây sau khi hết giờ (Hình M4.1) |
+
+![Hình M4.1. Thông báo hết giờ và 60 giây lưu bài trên máy trẻ](hinh/m4_het_gio.png)
+
+*Hình M4.1. Thông báo hết giờ và 60 giây lưu bài trên máy trẻ*
+
+**Xóa dữ liệu trên hai máy (29/12).** Trước khi xóa, máy chủ và máy trẻ đều có 762 sự kiện, máy trẻ có thêm 5579 dòng DNS. Sau khi xóa từ web, máy chủ còn 0; máy trẻ còn 0 dòng DNS và 11 sự kiện mới, cùng ghi lúc 10:27:45.
+
+Nguồn: [TXT M4/M5](measurements/m4m5_server_20261204-192907.txt), [CSV từng mẫu](measurements/m4m5_server_20261204-192907.csv), [CSV qua Wi-Fi](measurements/m4_lenh_khan_wifi_20261228.csv), [CSV quy tắc qua Wi-Fi](measurements/m4_quy_tac_wifi_20261229.csv), [ghi chép đo hai máy](measurements/M4_M5_hai_may.md).
 
 ---
 

@@ -134,7 +134,7 @@ python -m pytest -v
 - `test_tray_guard.py` (6 test): Tray UI bị tắt lúc máy đang khóa thì service khóa Windows và mở lại Tray UI; không lặp mỗi giây; chạy `console` hoặc không ai đăng nhập thì không làm gì.
 - `test_bypass.py` (16 test): tên miền DoH, proxy, VPN luôn bị chặn dù bố mẹ không bật nhóm nào; không chặn nhầm `www.google.com`, `classroom.google.com`, `cloudflare.com`; bố mẹ mở riêng 1 miền được; danh sách này không phải nhóm thứ 7.
 - `test_group_budget.py` (10 test): hai bộ đếm chạy độc lập, nhắc 5/1 phút, hết 45 phút thì chỉ đóng trò chơi, khởi động lại hay lùi ngày không được thêm giờ, đổi tên file vẫn đúng nhóm.
-- `test_tray_popup.py` (2 test): popup đang mở thì số tự cập nhật, đang ẩn thì không nạp gì.
+- `test_tray_popup.py` (3 test): popup đang mở thì số tự cập nhật, đang ẩn thì không nạp gì; ghi chú số phút đã bỏ phần giây.
 - `test_go_cai_dat.py` (4 test): sai mật khẩu thì không đổi gì, trả DNS trước khi dừng service, bước nào lỗi thì chạy lại được.
 - `test_heartbeat_usage.py` (2 test): heartbeat có số giây đã dùng và ngày sử dụng khi có bộ đếm; bỏ các trường này khi chưa có số liệu.
 - `test_dns_ttl.py` (3 test): giới hạn TTL và xóa cache DNS khi nhận luật mới.
@@ -385,22 +385,22 @@ Khi mất liên lạc với máy chủ, agent giữ luật đã lưu. Các giớ
 
 - Mất kết nối server: dùng policy đã lưu trong SQLite, vẫn chặn web/app, vẫn đếm giờ. Event xếp hàng, có mạng lại thì gửi bù ở heartbeat kế tiếp. WebSocket tự kết nối lại (thử sau 5, 10, 20... tối đa 60 giây).
 - Chưa từng nhận policy: dùng `default_policy` (6-11 tuổi, chặn cả 6 nhóm).
-- Agent bị tắt: nếu DNS của card vẫn trỏ về 127.0.0.1 thì các truy vấn mới tới proxy không có phản hồi; cache, DoH hoặc kết nối đang mở vẫn có thể đi vòng. Mục 5 cấu hình SCM thử khởi động lại sau 5 giây, nhưng chưa đo SCM phục hồi service thật.
+- Agent bị tắt: nếu DNS của card vẫn trỏ về 127.0.0.1 thì các truy vấn mới tới proxy không có phản hồi; cache, DoH hoặc kết nối đang mở vẫn có thể đi vòng. Mục 5 cấu hình SCM thử khởi động lại sau 5 giây, lần thử ngày 28/12 mất 5,7 giây.
 - Đổi lại: lúc mất mạng, lệnh khẩn của bố mẹ (cộng giờ) không tới được.
 
-## 8. Giới hạn hiện tại (cập nhật 28/12)
+## 8. Giới hạn hiện tại (cập nhật 29/12)
 
 - Tray UI giả: trẻ đọc được `local_token`, nên một chương trình khác có thể tắt Tray UI rồi gửi `GET /status?idle=9999` thay nó. Agent khi đó ngừng đếm giờ, không khóa Windows và không mở lại Tray UI; DNS và chặn app vẫn chạy. Thử mô phỏng ngày 28/12: `docs/measurements/m3/20261228-tray-gia`. Chưa vá.
 - `app_start`/`app_stop` tính mọi app ngoài `C:\Windows` trong phiên của trẻ, kể cả app chạy nền (driver, cập nhật...). Lúc agent vừa khởi động, mọi app đang mở đều sinh `app_start` (máy thử: 36 app). Tắt agent thì app đang mở không có `app_stop`.
 - `domain_query`: mỗi tên miền cấp hai ghi tối đa 1 lần / 10 phút, nên là "số lần ghé" chứ không phải số truy vấn DNS. Truy vấn nền của Windows (cập nhật, telemetry) cũng được tính.
-- Xin thêm giờ: mã Dashboard hiện đã nối nút "Cho +15 phút" tới lệnh `add_time`, và có form đặt `blocked_apps`. Phần agent đã đo lệnh qua API ở loopback; chưa nghiệm thu trọn luồng bấm trên web tới máy trẻ qua Wi-Fi.
-- Đã chạy với server HTTPS/WSS trên máy Trình ngày 28/12 (`docs/measurements/M4_M5_hai_may.md`): lệnh cộng giờ, mất mạng, tắt server, service tự bật lại. `wipe_data` mới đo trên cùng một máy ngày 04/12 qua HTTP/WS.
+- Xin thêm giờ: con bấm trên Tray UI, bố mẹ bấm "Cho +15 phút" trên web, máy con mở khóa; đã chạy qua Wi-Fi ngày 28 và 29/12.
+- Đã chạy với server HTTPS/WSS trên máy Trình ngày 28/12 (`docs/measurements/M4_M5_hai_may.md`): lệnh cộng giờ, mất mạng, tắt server, service tự bật lại. Ngày 29/12 thử `wipe_data` trên hai máy: máy chủ 762 sự kiện còn 0, máy trẻ hết dữ liệu cũ.
 - `wipe_data` lúc máy trẻ offline: có mạng lại, heartbeat có thể gửi sự kiện cũ lên trước khi WebSocket nhận lệnh xóa. Server bỏ các sự kiện có `ts` cũ hơn lúc bố mẹ bấm xóa (đã thử với server thật trên cùng máy). `ts` lấy theo đồng hồ Windows, nên nếu đồng hồ máy trẻ chạy nhanh hơn giờ thật thì server không nhận ra sự kiện cũ và vẫn lưu (thử ngày 28/12 với đồng hồ nhanh 1 ngày).
 - Sau `wipe_data`, nhịp tim kế tiếp vẫn gửi `used_sec` của hôm nay, gồm cả phần dùng trước lúc xóa, nên tổng số phút hôm nay hiện lại trên web. Agent giữ bộ đếm để trẻ không được dùng lại từ đầu ngày, và trang của trẻ cần số này để khớp với giờ còn lại trên máy. Các ngày trước không quay lại.
 - Agent chờ mỗi request gửi sự kiện tối đa 10 giây. Nếu server nhận được lô nhưng xử lý chậm hơn mức đó, lô cũ có thể được lưu sau khi agent đã báo xóa xong. Chưa gặp khi thử.
 - Gỡ máy khỏi gia đình này rồi ghép đôi với gia đình khác: sự kiện chưa gửi và số phút hôm nay của gia đình cũ được gửi sang gia đình mới (thử với server thật ngày 28/12). Trước khi đổi gia đình nên bấm "Xóa dữ liệu của con" và đợi agent báo xong; việc này xóa sự kiện, không xóa số phút hôm nay.
 - Xóa `agent.log` chỉ cắt file về rỗng, không ghi đè chỗ trên ổ đĩa (khác `agent_cache.db` có `secure_delete`).
-- Lệnh khẩn trong số đo ngày 04/12: `lock_now` tới trạng thái `locked` có p50 1,06 giây, p95 1,10 giây, max 1,12 giây. Chưa đo tới lúc màn hình Windows khóa thật; chu kỳ hỏi của Tray UI là 2 giây. Nguồn: `docs/measurements/m4m5_server_20261204-192907.txt`.
+- Lệnh khẩn trong số đo ngày 04/12: `lock_now` tới trạng thái `locked` có p50 1,06 giây, p95 1,10 giây, max 1,12 giây. Ngày 29/12 đo tới lúc màn hình Windows khóa thật: khoảng 2,7 giây, một lần; chu kỳ hỏi của Tray UI là 2 giây. Nguồn: `docs/measurements/m4m5_server_20261204-192907.txt`.
 - Event lên server chậm tối đa 1 chu kỳ heartbeat (60 giây).
 - Rút dây mạng đột ngột: agent cần tới ~60 giây (ping sau 30 giây im lặng + chờ pong 30 giây) mới biết WebSocket đã chết.
 - Event chưa gửi không bao giờ bị tự xóa (kể cả quá 90 ngày) để không mất dữ liệu; mất mạng rất lâu thì bảng `events` lớn dần.
@@ -409,7 +409,7 @@ Khi mất liên lạc với máy chủ, agent giữ luật đã lưu. Các giớ
 - Đổi tên **và** sửa nội dung file exe thì cả tên lẫn SHA-256 đều khác, không nhận ra được.
 - SafeSearch chỉ áp cho Google (.com, .com.vn), YouTube, Bing. DuckDuckGo và các máy tìm kiếm khác chưa ép.
 - Không chạy chế độ ẩn: Tray UI không hỏi trạng thái quá 15 giây (trẻ tắt nó, hoặc chạy `console` mà không mở Tray UI) thì agent **ngừng ghi** hoạt động (`dns_log`, `domain_query`, `app_start`/`app_stop`) tới khi biểu tượng hiện lại. Việc chặn vẫn giữ (DNS vẫn chặn, app bị chặn vẫn bị đóng, `blocked_*` vẫn gửi bố mẹ, giờ vẫn đếm) để tắt Tray UI không thành cách thoát luật.
-- Khóa máy do Tray UI gọi `LockWorkStation`. Trẻ tắt Tray UI thì service (SYSTEM) mở lại nó, tối đa 1 lần / 30 giây, bằng `CreateProcessAsUser` với quyền của người đang dùng máy. Nếu lúc đó máy đang khóa, service khóa Windows (`rundll32 user32.dll,LockWorkStation`) 10 giây/lần tới khi Tray UI chạy lại. Agent nhận ra Tray UI bị tắt chậm nhất 15 giây (`UI_TIMEOUT`). Đã kiểm bằng `test_tray_guard.py` và chạy `CreateProcessAsUser` bằng token của chính người dùng; chưa thử khi chạy thật dạng service (SYSTEM). Chạy `console` thì không tự khóa, để không khóa máy lúc lập trình hay chạy script đo.
+- Khóa máy do Tray UI gọi `LockWorkStation`. Trẻ tắt Tray UI thì service (SYSTEM) mở lại nó, tối đa 1 lần / 30 giây, bằng `CreateProcessAsUser` với quyền của người đang dùng máy. Nếu lúc đó máy đang khóa, service khóa Windows (`rundll32 user32.dll,LockWorkStation`) 10 giây/lần tới khi Tray UI chạy lại. Agent nhận ra Tray UI bị tắt chậm nhất 15 giây (`UI_TIMEOUT`). Đã kiểm bằng `test_tray_guard.py` và chạy `CreateProcessAsUser` bằng token của chính người dùng; ngày 29/12 chạy thật dạng service, tài khoản trẻ tắt Tray UI thì 16 giây sau service mở lại. Chạy `console` thì không tự khóa, để không khóa máy lúc lập trình hay chạy script đo.
 - Lúc màn hình đang khóa, 5 phút đầu vẫn bị tính giờ (chỉ dựa vào idle).
 - Quota và lịch theo giờ server (header `Date`, mỗi heartbeat), nên đổi giờ Windows không được thêm giờ. Riêng lúc máy khởi động mà chưa nối được server thì agent dùng giờ Windows, chỉnh **tiến** 1 ngày vẫn được quota mới. Đổi giờ Windows cần quyền Administrators; đổi trong BIOS thì không, nên đặt mật khẩu BIOS. Header `Date` không có chữ ký: chạy `http://` thì máy khác trong LAN sửa được.
 - DNS proxy chỉ nghe UDP, không nghe TCP 53; không chặn được khi trẻ tự đổi DNS (cần quyền admin).
@@ -417,6 +417,6 @@ Khi mất liên lạc với máy chủ, agent giữ luật đã lưu. Các giớ
 - Khóa HMAC đặt trong biến môi trường: tài khoản thường vẫn đọc được registry, nên ai đọc được khóa thì tự ký được policy giả. Nên đổi sang chữ ký khóa công khai (Ed25519).
 - Token thiết bị chỉ được bảo vệ khi đã chạy lệnh `icacls` cho thư mục `private` (mục 5); quên bước này thì trẻ vẫn đọc được `agent_cache.db`.
 - Server dựng lại từ đầu (policy_version quay về 1) thì agent bỏ qua vì phiên bản nhỏ hơn bản đang có.
-- Bộ đếm được lưu mỗi 30 giây và lúc dừng bình thường. Khi tiến trình bị tắt đột ngột, thời gian chưa lưu có thể mất; M5 mới kiểm tra lệnh chờ khi chạy lại, chưa đo mức mất dữ liệu.
+- Bộ đếm được lưu mỗi 30 giây và lúc dừng bình thường. Khi tiến trình bị tắt đột ngột, thời gian chưa lưu có thể mất; lần thử ngày 28/12 ước tính hụt khoảng 4 giây.
 
 Checklist phần cần thử trực tiếp, ảnh còn thiếu và các điểm cần chốt với nhóm nằm trong [bàn giao phần Trí](../docs/TRI-BAN-GIAO.md).

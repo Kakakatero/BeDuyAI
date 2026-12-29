@@ -43,6 +43,13 @@
 | 28/12 | Hoàn thiện khai báo AI và nhật ký này | Soạn `server/AI_USAGE.md` và file này | Đọc qua các đoạn hội thoại được ghi nhận, kiểm tra các đầu việc |
 | 28/12 | Đo M1, M4, M5 trên hai máy: "chỉ tui làm từng bước" | Đưa lệnh cho từng bước, đọc ảnh Wireshark, nhật ký agent và số đo Trình gửi | Có đủ ảnh M1, ba sự cố của M5 và 30 mẫu lệnh khẩn qua Wi-Fi. 102 test máy chủ và 119 test agent đạt |
 | 28/12 | "Từ phần đã có của Duy, dàn lên template này" | Dàn `BaoCao.docx` theo mẫu, chèn hình và số đo, soạn nháp mục 5.1, 5.3 và cập nhật phụ lục M1, M3, M4, M5 | Các thành viên đọc lại trước khi nộp |
+| 29/12 | "Ủa sao có mấy cái nên có chưa xong vậy, làm cho xong hết đi" | Viết giờ theo nhóm ứng dụng, gỡ cài đặt bằng mật khẩu phụ huynh, xếp 6 nhóm phân loại theo đề, kèm test | Trình cài lên Windows và thử từng phần. 107 test máy chủ và 136 test agent đạt |
+| 29/12 | Thấy số trong cửa sổ của con đứng yên: "sao 0/3 nãy h, đã dùng cũng đứng luôn" | Sửa cho cửa sổ tự cập nhật khi đang mở; service bỏ qua Tray UI của tài khoản không ngồi trước máy | Trình chạy lại, số nhảy đúng |
+| 29/12 | "sao nó hiện còn 10phut mà chưa có tbao ta", rồi yêu cầu thêm ghi chú để khỏi hiểu nhầm | Giải thích số phút đã bỏ phần giây, thêm dòng ghi chú vào cửa sổ của con | Commit `1a8e18c` |
+| 29/12 | Đo tiếp trên hai máy | Đưa lệnh từng bước, đọc ảnh và số đo Trình gửi | 30 mẫu quy tắc mới, khóa màn hình thật, ba lần nhắc giờ, tài khoản trẻ, xóa dữ liệu hai bên |
+| 29/12 | "viết lại nội dung bài báo cáo cho khoa học, gọn, đủ nội dung" | Viết lại lời văn cả sáu chương của `BaoCao.docx`, thống nhất từ ngữ trong bài và sơ đồ | Số đo và hình đối chiếu với bản trước; Trình đọc lại, chốt phân công và tỉ lệ đóng góp |
+| 29/12 | "Trừ trang bìa, giãn dòng 1.5", bảng viền đen, "ráng bóp về nữa đi" | Chỉnh định dạng `BaoCao.docx`, rút câu chữ và thu hình để về giới hạn 30 trang, chuyển hạn chế của từng chức năng về mục tương ứng | Trình mở bằng Word, báo số trang và chỗ bị tràn để sửa tiếp |
+| 29/12 | Bộ hình và kịch bản cho video demo, backdrop trình chiếu | Dựng bảng màu, khung hình intro, backdrop, kịch bản dựng và lời đọc | Trình chỉnh nội dung backdrop; nhóm tự quay |
 
 ## 3. Bài học rút ra điều gì
 

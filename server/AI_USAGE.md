@@ -40,17 +40,18 @@
 
 ## 5b. Phần AI viết ngày 29/12
 
-Claude viết ngân sách giờ theo nhóm ứng dụng, lệnh gỡ cài đặt bằng mật khẩu phụ huynh, bảng xếp 6 nhóm phân loại theo đề và test đi kèm (`agent/group_budget.py`, `agent/go_cai_dat.py`, `server/phan_loai.py`, các phần liên quan trong `main.py`, `agent_service.py`, `app_monitor.py`, `tray_ui.py`, `dashboard/app.js`). Test tự động đạt trên máy Linux với thư viện Windows giả lập; chạy trên Windows thật ghi ở mục 6.
+Claude viết ngân sách giờ theo nhóm ứng dụng, lệnh gỡ cài đặt bằng mật khẩu phụ huynh, bảng xếp 6 nhóm phân loại theo đề và test đi kèm (`agent/group_budget.py`, `agent/go_cai_dat.py`, `server/phan_loai.py`, các phần liên quan trong `main.py`, `agent_service.py`, `app_monitor.py`, `tray_ui.py`, `dashboard/app.js`). Test tự động đạt trên máy Linux với thư viện Windows giả lập; trên Windows 10 thật 136 test đạt.
 
-## 6. Đo trên hai máy ngày 28/12 và phần chưa kiểm chứng
+## 6. Đo trên hai máy ngày 28 và 29/12, và phần chưa kiểm chứng
 
 AI hướng dẫn từng bước, Trình thao tác trên hai máy và gửi lại ảnh, nhật ký để đối chiếu. Kết quả nằm ở `docs/measurements/M4_M5_hai_may.md`:
 
 - Lệnh khẩn qua Wi-Fi và HTTPS: 30/30 mẫu, p95 là 286 ms.
 - Mất mạng, máy chủ dừng, agent bị tắt: agent vẫn giữ quy tắc và tự nối lại; service tự bật lại sau 5,7 giây.
+- Quy tắc mới qua Wi-Fi: 30/30 mẫu, p95 là 50,3 giây.
+- Khóa màn hình thật: khoảng 2,7 giây khi bấm trên web, khoảng 3,4 giây khi hết ô lịch, mỗi phép một lần.
+- Xóa dữ liệu ở cả hai bên; thử phá agent bằng một tài khoản Windows thường dành riêng cho trẻ.
 
 Chưa kiểm chứng:
 
-- Độ trễ của quy tắc mới qua Wi-Fi.
-- Xóa dữ liệu ở cả hai bên trên máy thật.
-- Chạy bằng một tài khoản Windows thường dành riêng cho trẻ.
+- Gỡ cài đặt bằng mật khẩu phụ huynh trên máy thật.
